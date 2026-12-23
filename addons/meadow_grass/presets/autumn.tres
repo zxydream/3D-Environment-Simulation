@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="GrassProfile" format=3]
+
+[ext_resource type="Script" path="res://addons/meadow_grass/grass_profile.gd" id="1_dufhc"]
+
+[resource]
+script = ExtResource("1_dufhc")
+preset = &"autumn"
+blade_height = 0.34
+height_variation = 0.5
+blades_per_m2 = 1000
+droop = 0.95
+color_root = Color(0.17, 0.135, 0.06, 1)
+color_mid = Color(0.46, 0.37, 0.16, 1)
+color_tip = Color(0.74, 0.61, 0.33, 1)
+color_dry = Color(0.72, 0.58, 0.36, 1)
+dry_ratio = 0.35
+patch_strength = 0.75
+translucency_color = Color(0.98, 0.76, 0.36, 1)
+seed_heads_per_m2 = 14.0
+flowers_per_m2 = 0.0
+clover_per_m2 = 0.0

@@ -1,0 +1,6 @@
+[gd_resource type="Resource" script_class="GrassWind" format=3]
+
+[ext_resource type="Script" path="res://addons/meadow_grass/grass_wind.gd" id="1_wd4ne"]
+
+[resource]
+script = ExtResource("1_wd4ne")

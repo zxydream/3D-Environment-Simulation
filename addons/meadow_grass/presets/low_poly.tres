@@ -1,0 +1,36 @@
+[gd_resource type="Resource" script_class="GrassProfile" format=3]
+
+[ext_resource type="Script" path="res://addons/meadow_grass/grass_profile.gd" id="1_dm1mb"]
+
+[resource]
+script = ExtResource("1_dm1mb")
+preset = &"low_poly"
+look = 2
+tone_gradient = 0.3
+tone_patch = 0.55
+color_steps = 4
+shadow_tint = Color(0.36, 0.46, 0.62, 1)
+shade_softness = 0.2
+sheen = 0.0
+stiffness = 0.75
+splay = 0.42
+flower_size = 3.6
+soil_color = Color(0.58, 0.44, 0.31, 1)
+blade_height = 0.3
+height_variation = 0.42
+blade_width = 0.07
+blades_per_m2 = 76
+droop = 0.3
+flexibility = 0.75
+clumps_per_m2 = 6.5
+clumpiness = 1.0
+color_root = Color(0.26, 0.5, 0.24, 1)
+color_mid = Color(0.42, 0.66, 0.27, 1)
+color_tip = Color(0.62, 0.79, 0.33, 1)
+dry_ratio = 0.0
+color_variation = 1.0
+patch_strength = 0.45
+seed_heads_per_m2 = 0.0
+flowers_per_m2 = 1.6
+color_flower = Color(1, 0.86, 0.45, 1)
+clover_per_m2 = 0.0

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="RiverLook" format=3]
+
+[ext_resource type="Script" path="res://addons/river_water/river_look.gd" id="1_smsf0"]
+
+[resource]
+script = ExtResource("1_smsf0")
+preset = &"glow"
+water_color = Color(0.012, 0.055, 0.11, 1)
+clarity = 0.7
+ripple_strength = 0.55
+sparkle = 1.4
+bank_color = Color(0.03, 0.07, 0.1, 1)
+foam = 0.9
+foam_color = Color(0.3, 0.62, 0.72, 1)
+caustics = 0.9
+glow = 1.0
+glow_color = Color(0.08, 0.72, 0.85, 1)

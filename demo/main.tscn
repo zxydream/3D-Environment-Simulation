@@ -1,0 +1,184 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://demo/main.gd" id="1_ucu34"]
+[ext_resource type="Script" path="res://demo/environment/day_light.gd" id="2_f8mb2"]
+[ext_resource type="Environment" path="res://demo/environment/environment.tres" id="3_ykfgg"]
+[ext_resource type="Script" path="res://demo/terrain/ground_patch.gd" id="4_4bnku"]
+[ext_resource type="Material" path="res://addons/meadow_grass/presets/ground_soil.tres" id="5_dls5p"]
+[ext_resource type="Material" path="res://demo/terrain/soil_cut.tres" id="6_haa2m"]
+[ext_resource type="Script" path="res://addons/meadow_grass/grass_field_3d.gd" id="7_27lkm"]
+[ext_resource type="Script" path="res://addons/meadow_grass/grass_profile.gd" id="8_a6ksj"]
+[ext_resource type="Resource" path="res://addons/meadow_grass/presets/wind_breeze.tres" id="9_msmub"]
+[ext_resource type="Script" path="res://demo/actors/player_ball.gd" id="10_3r4ql"]
+[ext_resource type="Shader" path="res://demo/actors/ball.gdshader" id="11_3qh5v"]
+[ext_resource type="Script" path="res://addons/meadow_grass/grass_interactor_3d.gd" id="12_0s2t6"]
+[ext_resource type="Script" path="res://demo/actors/roamer.gd" id="13_vb7w5"]
+[ext_resource type="Script" path="res://demo/actors/orbit_camera.gd" id="14_amid1"]
+[ext_resource type="Script" path="res://demo/ui/hud.gd" id="15_5royu"]
+
+[sub_resource type="Resource" id="Resource_sy6vv"]
+script = ExtResource("8_a6ksj")
+preset = &"meadow"
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_02f81"]
+radius = 0.32
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_yq6dc"]
+render_priority = 0
+shader = ExtResource("11_3qh5v")
+
+[sub_resource type="SphereMesh" id="SphereMesh_rhuok"]
+radius = 0.32
+height = 0.64
+radial_segments = 48
+rings = 24
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_d6f2q"]
+radius = 0.22
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_6vemr"]
+render_priority = 0
+shader = ExtResource("11_3qh5v")
+shader_parameter/color_a = Color(0.1, 0.28, 0.55, 1)
+shader_parameter/color_b = Color(0.82, 0.82, 0.78, 1)
+
+[sub_resource type="SphereMesh" id="SphereMesh_xec5l"]
+radius = 0.22
+height = 0.44
+radial_segments = 40
+rings = 20
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_tk5yn"]
+height = 0.9
+radius = 0.17
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_es1df"]
+albedo_color = Color(0.46, 0.45, 0.43, 1)
+metallic = 0.65
+roughness = 0.42
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_nwv5g"]
+top_radius = 0.17
+bottom_radius = 0.17
+height = 0.9
+radial_segments = 40
+rings = 1
+
+[node name="Main" type="Node3D" unique_id=607865623 node_paths=PackedStringArray("field", "day", "ball", "camera", "hud", "roamers", "ground")]
+script = ExtResource("1_ucu34")
+field = NodePath("GrassField3D")
+day = NodePath("DayLight")
+ball = NodePath("Actors/PlayerBall")
+camera = NodePath("OrbitCamera")
+hud = NodePath("HUD")
+roamers = [NodePath("Actors/RollingBall"), NodePath("Actors/GardenRoller")]
+ground = NodePath("Ground10x10")
+
+[node name="DayLight" type="Node3D" parent="." unique_id=1757610198 node_paths=PackedStringArray("sun", "world")]
+script = ExtResource("2_f8mb2")
+hour = 16.8
+sun = NodePath("Sun")
+world = NodePath("WorldEnvironment")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="DayLight" unique_id=484422011]
+environment = ExtResource("3_ykfgg")
+
+[node name="Sun" type="DirectionalLight3D" parent="DayLight" unique_id=1525035839]
+shadow_enabled = true
+shadow_bias = 0.06
+shadow_blur = 1.3
+sky_mode = 1
+directional_shadow_mode = 1
+directional_shadow_split_1 = 0.28
+directional_shadow_blend_splits = true
+directional_shadow_max_distance = 26.0
+
+[node name="Ground10x10" type="StaticBody3D" parent="." unique_id=1227203463]
+script = ExtResource("4_4bnku")
+top_material = ExtResource("5_dls5p")
+side_material = ExtResource("6_haa2m")
+
+[node name="GrassField3D" type="Node3D" parent="." unique_id=1876732053]
+script = ExtResource("7_27lkm")
+profile = SubResource("Resource_sy6vv")
+wind = ExtResource("9_msmub")
+adaptive = true
+ground_mode = 1
+ground_material = ExtResource("5_dls5p")
+
+[node name="Actors" type="Node3D" parent="." unique_id=364677025]
+
+[node name="PlayerBall" type="RigidBody3D" parent="Actors" unique_id=1589501432 node_paths=PackedStringArray("field")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.6, 1.2, 1.2)
+mass = 3.0
+continuous_cd = true
+linear_damp = 0.45
+angular_damp = 1.8
+script = ExtResource("10_3r4ql")
+field = NodePath("../../GrassField3D")
+
+[node name="Shape" type="CollisionShape3D" parent="Actors/PlayerBall" unique_id=1140329861]
+shape = SubResource("SphereShape3D_02f81")
+
+[node name="Mesh" type="MeshInstance3D" parent="Actors/PlayerBall" unique_id=1169325637]
+material_override = SubResource("ShaderMaterial_yq6dc")
+mesh = SubResource("SphereMesh_rhuok")
+
+[node name="GrassInteractor3D" type="Node3D" parent="Actors/PlayerBall" unique_id=674090594]
+script = ExtResource("12_0s2t6")
+
+[node name="RollingBall" type="AnimatableBody3D" parent="Actors" unique_id=2093803925 node_paths=PackedStringArray("field")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.4, 0.34, -0.8)
+sync_to_physics = false
+script = ExtResource("13_vb7w5")
+field = NodePath("../../GrassField3D")
+area = Vector2(3.7, 3.9)
+frequency = Vector2(0.071, 0.097)
+phase = 1.0
+radius = 0.22
+
+[node name="Shape" type="CollisionShape3D" parent="Actors/RollingBall" unique_id=283039020]
+shape = SubResource("SphereShape3D_d6f2q")
+
+[node name="Mesh" type="MeshInstance3D" parent="Actors/RollingBall" unique_id=922592800]
+material_override = SubResource("ShaderMaterial_6vemr")
+mesh = SubResource("SphereMesh_xec5l")
+
+[node name="GrassInteractor3D" type="Node3D" parent="Actors/RollingBall" unique_id=1921164738]
+script = ExtResource("12_0s2t6")
+
+[node name="GardenRoller" type="AnimatableBody3D" parent="Actors" unique_id=148468296 node_paths=PackedStringArray("field")]
+transform = Transform3D(-4.371139e-08, -1, 0, 1, -4.371139e-08, 0, 0, 0, 1, 2.6, 0.3, -1.8)
+sync_to_physics = false
+script = ExtResource("13_vb7w5")
+field = NodePath("../../GrassField3D")
+area = Vector2(3.3, 3.4)
+frequency = Vector2(0.021, 0.037)
+phase = 11.0
+radius = 0.17
+roller = true
+
+[node name="Shape" type="CollisionShape3D" parent="Actors/GardenRoller" unique_id=1329186852]
+shape = SubResource("CylinderShape3D_tk5yn")
+
+[node name="Mesh" type="MeshInstance3D" parent="Actors/GardenRoller" unique_id=954184732]
+material_override = SubResource("StandardMaterial3D_es1df")
+mesh = SubResource("CylinderMesh_nwv5g")
+
+[node name="GrassInteractor3D" type="Node3D" parent="Actors/GardenRoller" unique_id=1996186895]
+script = ExtResource("12_0s2t6")
+
+[node name="OrbitCamera" type="Camera3D" parent="." unique_id=1477510500 node_paths=PackedStringArray("target")]
+physics_interpolation_mode = 2
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.6, 1.75, 4.2)
+current = true
+fov = 50.0
+far = 200.0
+script = ExtResource("14_amid1")
+target = NodePath("../Actors/PlayerBall")
+distance = 6.4
+yaw = -1.0
+pitch = 0.235
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=435534123]
+script = ExtResource("15_5royu")

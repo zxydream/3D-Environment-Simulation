@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="RiverLook" format=3]
+
+[ext_resource type="Script" path="res://addons/river_water/river_look.gd" id="1_fp3jf"]
+
+[resource]
+script = ExtResource("1_fp3jf")
+preset = &"toon"
+shading = 1
+water_color = Color(0.055, 0.42, 0.62, 1)
+clarity = 0.8
+shallow_color = Color(0.36, 0.8, 0.8, 1)
+ripple_strength = 0.5
+ripple_size = 2.6
+wave_height = 0.02
+reflection = 0.7
+foam = 1.0
+foam_color = Color(0.97, 1, 0.99, 1)
+shore_foam = 0.26

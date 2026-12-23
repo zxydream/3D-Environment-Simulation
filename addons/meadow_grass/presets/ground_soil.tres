@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://addons/meadow_grass/shaders/grass_ground.gdshader" id="1_5i35p"]
+[ext_resource type="Texture2D" path="res://addons/meadow_grass/textures/grass_noise.png" id="2_d657f"]
+[ext_resource type="Texture2D" path="res://addons/meadow_grass/textures/soil_albedo.jpg" id="3_3wws8"]
+[ext_resource type="Texture2D" path="res://addons/meadow_grass/textures/soil_normal.png" id="4_fjc7t"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_5i35p")
+shader_parameter/soil_albedo = ExtResource("3_3wws8")
+shader_parameter/soil_normal = ExtResource("4_fjc7t")
+shader_parameter/noise_map = ExtResource("2_d657f")

@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="RiverLook" format=3]
+
+[ext_resource type="Script" path="res://addons/river_water/river_look.gd" id="1_af24t"]
+
+[resource]
+script = ExtResource("1_af24t")
+preset = &"muddy"
+water_color = Color(0.335, 0.275, 0.155, 1)
+clarity = 0.3
+ripple_strength = 0.75
+ripple_size = 3.0
+wave_height = 0.022
+sparkle = 0.8
+foam = 1.0
+foam_color = Color(0.86, 0.81, 0.7, 1)
+caustics = 0.0

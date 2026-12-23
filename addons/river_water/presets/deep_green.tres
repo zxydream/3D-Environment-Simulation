@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="RiverLook" format=3]
+
+[ext_resource type="Script" path="res://addons/river_water/river_look.gd" id="1_kqvt4"]
+
+[resource]
+script = ExtResource("1_kqvt4")
+preset = &"deep_green"
+water_color = Color(0.03, 0.155, 0.12, 1)
+clarity = 0.75
+ripple_strength = 0.42
+ripple_size = 3.2
+wave_height = 0.018
+bank_height = 0.8
+bank_color = Color(0.13, 0.21, 0.08, 1)
+foam = 0.6
+caustics = 0.5

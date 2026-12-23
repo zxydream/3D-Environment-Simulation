@@ -1,0 +1,26 @@
+[gd_resource type="Environment" format=3]
+
+[ext_resource type="Shader" path="res://demo/environment/sky.gdshader" id="1_b56ms"]
+[ext_resource type="Texture2D" path="res://addons/meadow_grass/textures/grass_noise.png" id="2_r5gkx"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_tlmtn"]
+shader = ExtResource("1_b56ms")
+shader_parameter/noise_map = ExtResource("2_r5gkx")
+
+[sub_resource type="Sky" id="Sky_unmw6"]
+sky_material = SubResource("ShaderMaterial_tlmtn")
+process_mode = 2
+radiance_size = 2
+
+[resource]
+background_mode = 2
+sky = SubResource("Sky_unmw6")
+ambient_light_source = 3
+tonemap_mode = 4
+tonemap_agx_contrast = 1.45
+glow_enabled = true
+glow_intensity = 0.28
+glow_strength = 0.85
+glow_hdr_threshold = 1.5
+adjustment_enabled = true
+adjustment_saturation = 1.2

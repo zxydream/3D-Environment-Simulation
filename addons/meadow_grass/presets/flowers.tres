@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="GrassProfile" format=3]
+
+[ext_resource type="Script" path="res://addons/meadow_grass/grass_profile.gd" id="1_p1pol"]
+
+[resource]
+script = ExtResource("1_p1pol")
+preset = &"flowers"
+blade_height = 0.22
+color_mid = Color(0.23, 0.38, 0.11, 1)
+color_tip = Color(0.44, 0.6, 0.22, 1)
+seed_heads_per_m2 = 3.0
+flowers_per_m2 = 30.0
+color_flower = Color(0.98, 0.95, 0.97, 1)
+clover_per_m2 = 90.0

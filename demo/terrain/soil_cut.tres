@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://demo/terrain/soil_cut.gdshader" id="1_mrjff"]
+[ext_resource type="Texture2D" path="res://addons/meadow_grass/textures/grass_noise.png" id="2_5vnio"]
+[ext_resource type="Texture2D" path="res://demo/terrain/soil_cut_albedo.jpg" id="3_qu04w"]
+[ext_resource type="Texture2D" path="res://demo/terrain/soil_cut_normal.png" id="4_62f1a"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_mrjff")
+shader_parameter/soil_albedo = ExtResource("3_qu04w")
+shader_parameter/soil_normal = ExtResource("4_62f1a")
+shader_parameter/noise_map = ExtResource("2_5vnio")
