@@ -8,7 +8,13 @@ float bands(float v, float steps, float aa) {
 
 void fragment() {
 	vec4 map = texture(river_map, map_uv(v_river));
-	float depth = map.b + v_wave.x;
+	float aa = max(length(dFdx(v_river)), length(dFdy(v_river)));
+	float far = far_at(VERTEX);
+	vec3 wave = v_wave;
+#ifndef RIVER_LOW_POLY
+	wave = wave_here(wave, v_river, map, aa, far);
+#endif
+	float depth = map.b + wave.x;
 	if (depth <= 0.0 || other_layer(map.b)) {
 		discard;
 	}
@@ -16,7 +22,6 @@ void fragment() {
 	vec3 deep = to_linear(water_color, OUTPUT_IS_SRGB);
 	vec3 white = to_linear(foam_color, OUTPUT_IS_SRGB);
 	vec4 touch = touch_at(v_river);
-	float aa = max(length(dFdx(v_river)), length(dFdy(v_river)));
 
 #ifdef RIVER_LOW_POLY
 	// 每个折面一个颜色、一个法线
@@ -27,7 +32,7 @@ void fragment() {
 	vec3 color = mix(shallow, deep, d);
 	float facet = dot(n, TANGENT) * 2.2 + dot(n, BINORMAL) * 3.0;
 	color *= 1.0 + clamp(facet, -0.35, 0.55);
-	float line = 0.030 + 0.025 * v_vary.y + 0.5 * v_wave.x;      // 岸线
+	float line = 0.030 + 0.025 * v_vary.y + 0.5 * wave.x;      // 岸线
 	float w = max(fwidth(depth), 0.0006);
 	float foam = max(1.0 - smoothstep(line, line + w, depth), smoothstep(0.62, 0.66, v_face.a * foam_amount * 1.25));
 	foam = max(foam, max(smoothstep(0.45, 0.50, touch.w), smoothstep(0.16, 0.20, touch.z)));    // 涟漪画成干脆的白圈
@@ -37,8 +42,8 @@ void fragment() {
 	color = mix(color, mix(shallow, white, 0.5), fresnel * 0.45);
 	float solid = mix(0.78, 0.97, sat(d + fresnel));
 #else
-	Ripple r = flow_ripple(v_river, map.rg, v_vary.x);
-	vec2 slope = r.slope * (ripple_strength * 0.42) + v_wave.yz + touch.xy;
+	Ripple r = flow_ripple(v_river, map.rg, v_vary.x, far);
+	vec2 slope = r.slope * (ripple_strength * 0.42) + wave.yz + touch.xy;
 	vec3 n = normalize(TANGENT * -slope.x + BINORMAL * -slope.y + NORMAL);
 	n = normalize(n + VIEW * max(0.03 - dot(n, VIEW), 0.0));
 	float fresnel = pow(sat(1.0 - dot(n, VIEW)), 5.0);
@@ -73,7 +78,7 @@ void fragment() {
 	ALBEDO = from_linear(color, OUTPUT_IS_SRGB);
 	EMISSION = from_linear(to_linear(glow_color, OUTPUT_IS_SRGB) * (glow * (foam * 0.8 + sat(length(touch.xy) * 2.2))), OUTPUT_IS_SRGB);
 #ifndef RIVER_SOLID
-	solid = mix(1.0, solid, fade_out(map.b, rim));
+	solid = mix(1.0, solid, mix(fade_out(map.b, rim), fade_out(map.b, shoal), far));
 	ALPHA = max(solid, foam) * smoothstep(0.0, max(fwidth(depth) * 1.2, 0.0006), depth);      // 岸线干脆，只留抗锯齿
 #endif
 }

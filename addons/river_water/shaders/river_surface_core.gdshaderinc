@@ -12,15 +12,11 @@
 //
 //  低档把河面拆成两层：深水处不透明，岸边和石头周围一圈半透明。不透明的水面直接
 //  代替了河底的着色，所以整条河几乎不增加 GPU 开销。
+//
+//  远处的河段由脚本换成低档。中、高档在换档距离以内就逐渐变成低档的画面（far 从 0 到 1），
+//  换档的那一刻两者逐像素相同，看不出切换。改动任何一档的公式时，要保证 far = 1 时仍然一致。
 // ============================================================================
 #include "river_common.gdshaderinc"
-
-// 各向异性过滤只用在河底（斜着看时卵石更清楚）。波纹不用：循环交界处的坐标会突变，开了只会白白变慢
-#if RIVER_LEVEL == 0
-#define BED_FILTER filter_linear_mipmap
-#else
-#define BED_FILTER filter_linear_mipmap_anisotropic
-#endif
 
 const float MEAN_FLOW = 0.8;     // 整体平移占流速的比例，与脚本一致
 const mat2 TURN = mat2(vec2(0.79, 0.61), vec2(-0.61, 0.79));
@@ -29,7 +25,11 @@ group_uniforms runtime;
 uniform sampler2D river_map : filter_linear, repeat_disable;       // RG 流向倍率，B 水深（米），A 泡沫
 uniform sampler2D ripple_tex : filter_linear_mipmap, repeat_enable;        // RG 坡度，B 高度，A 泡沫花纹
 uniform sampler2D caustic_tex : filter_linear_mipmap, repeat_enable;
-uniform sampler2D bed_tex : source_color, BED_FILTER, repeat_enable;
+uniform sampler2D bed_tex : source_color, filter_linear_mipmap, repeat_enable;
+#if RIVER_LEVEL == 1
+// 各向异性过滤只用在近处的河底（斜着看时卵石更清楚）。波纹不用：循环交界处的坐标会突变，开了只会白白变慢
+uniform sampler2D bed_sharp : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+#endif
 uniform sampler2D touch_tex : filter_linear, repeat_disable;       // 物体激起的涟漪：RG 坡度，B 聚光，A 泡沫
 uniform vec4 touch_window;       // 中心 x、中心 s、1/宽、1/长；全 0 = 没有涟漪
 uniform float river_length = 10.0;
@@ -43,6 +43,7 @@ uniform float see_deep = 0.0;    // 深水处透出水下真实物体的程度
 uniform float shoal = 0.14;      // 由浅水过渡到深水的水深
 uniform float edge_fade = 0.03;  // 岸线处由透明到不透明的水深
 uniform float rim = 1e9;         // 两层的分界水深。中、高档只有一层，分界在无穷远
+uniform vec2 lod_fade = vec2(1e8, 2e8);    // 从多远开始过渡到低档、到多远完全变成低档
 
 group_uniforms look;
 uniform vec3 water_color : source_color = vec3(0.045, 0.17, 0.155);
@@ -108,21 +109,49 @@ float fade_out(float still_depth, float limit) {
 #endif
 }
 
+// 0 = 所选的画质，1 = 与低档完全一样
+float far_at(vec3 view_pos) {
+	return smoothstep(lod_fade.x, lod_fade.y, length(view_pos));
+}
+
 vec2 map_uv(vec2 p) {
 	return vec2(p.x / map_reach * 0.5 + 0.5, p.y / river_length);
 }
+
+// 岸边和浅滩没有起伏的空间，急流处起伏更大
+float wave_room(vec4 m) {
+	return wave_height * smoothstep(0.0, 0.3, m.b) * (1.0 + 2.0 * m.a);
+}
+
+#ifndef RIVER_LOW_POLY
+// 该像素处水面起伏的高度和坡度。近处直接用顶点上算好的；远处网格稀疏，改为逐像素计算，
+// 并滤掉比像素还小的波，不会闪烁
+vec3 wave_here(vec3 from_mesh, vec2 p, vec4 m, float pixel, float far) {
+	if (far <= 0.0) {
+		return from_mesh;
+	}
+	vec3 share = WAVE_SHARE * (1.0 - smoothstep(vec3(0.8), vec3(2.6), WAVE_K * pixel));
+	return mix(from_mesh, river_wave(p, wave_phase, share) * wave_room(m), far);
+}
+#endif
 
 void vertex() {
 	v_river = UV;
 	v_half = UV2.x;
 	vec4 m = textureLod(river_map, map_uv(UV), 0.0);
-	// 岸边和浅滩没有起伏的空间
-	v_wave = river_wave(UV, wave_phase) * wave_height * smoothstep(0.0, 0.3, m.b) * (1.0 + 2.0 * m.a);
+	float far = far_at((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
+	v_wave = river_wave(UV, wave_phase, WAVE_SHARE) * wave_room(m);
+#ifdef RIVER_LOW_POLY
 	VERTEX += NORMAL * v_wave.x;
+#else
+	VERTEX += NORMAL * v_wave.x * (1.0 - far);   // 远处只保留明暗上的起伏，见 wave_here
+#endif
 	vec2 q = UV * vec2(0.9, 0.55);
 	v_vary = vec2(
 			0.5 * sin(q.x + 1.7 * q.y) + 0.37 * sin(1.9 * q.y - 1.3 * q.x + 2.0),
 			0.5 + 0.28 * sin(1.1 * q.x + 1.6 * q.y - wave_phase.x * 0.23) + 0.22 * sin(2.3 * q.y - 1.9 * q.x + 1.0));
+	// 远处换成平缓得多的分布，稀疏的网格也能准确插值
+	v_vary = mix(v_vary, vec2(0.8 * sin(0.18 * UV.x + 0.26 * UV.y), 0.5 + 0.35 * sin(0.31 * UV.y - 0.22 * UV.x + 1.0)), far);
 #ifdef RIVER_LOW_POLY
 	v_face = m;
 	v_eye = -(MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -137,7 +166,7 @@ struct Ripple {
 	float foam;
 };
 
-Ripple flow_ripple(vec2 p, vec2 flow, float phase) {
+Ripple flow_ripple(vec2 p, vec2 flow, float phase, float far) {
 	vec2 rest = (flow - vec2(0.0, MEAN_FLOW)) * swing;
 	float c0 = fract(cycle + phase);
 	float c1 = fract(c0 + 0.5);
@@ -154,8 +183,9 @@ Ripple flow_ripple(vec2 p, vec2 flow, float phase) {
 	vec4 b = texture(ripple_tex, TURN * p * k - drift.zw);
 	b.rg = b.rg * 2.0 - 1.0;
 #else
-	vec4 b = mix(texture(ripple_tex, TURN * p0 * k - drift.zw), texture(ripple_tex, TURN * p1 * k - drift.zw + vec2(0.31, 0.71)), w);
-	b.rg = (b.rg * 2.0 - 1.0) * keep;
+	float v = w * (1.0 - far);    // far = 1 时只剩低档的那一次采样
+	vec4 b = mix(texture(ripple_tex, TURN * mix(p0, p, far) * k - drift.zw), texture(ripple_tex, TURN * p1 * k - drift.zw + vec2(0.31, 0.71)), v);
+	b.rg = (b.rg * 2.0 - 1.0) * inversesqrt(v * v + (1.0 - v) * (1.0 - v));
 #endif
 	b.rg = b.rg * TURN;
 	r.broad = r.slope * 0.80 + b.rg * 0.12;

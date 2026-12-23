@@ -22,10 +22,13 @@ vec3 from_linear(vec3 c, bool is_srgb) {
 const vec2 WAVE_A = vec2(0.92, 3.58);
 const vec2 WAVE_B = vec2(-2.99, 5.18);
 const vec2 WAVE_C = vec2(7.18, 5.39);
+const vec3 WAVE_K = vec3(3.70, 5.98, 8.98);          // 各列波的 2π / 波长
+const vec3 WAVE_SHARE = vec3(0.50, 0.32, 0.18);
 
-vec3 river_wave(vec2 p, vec3 phase) {
+// share 是三列波各自的比例。
+vec3 river_wave(vec2 p, vec3 phase, vec3 share) {
 	vec3 q = vec3(dot(p, WAVE_A), dot(p, WAVE_B), dot(p, WAVE_C)) - phase;
-	vec3 s = sin(q) * vec3(0.50, 0.32, 0.18);
-	vec3 c = cos(q) * vec3(0.50, 0.32, 0.18);
+	vec3 s = sin(q) * share;
+	vec3 c = cos(q) * share;
 	return vec3(s.x + s.y + s.z, c.x * WAVE_A + c.y * WAVE_B + c.z * WAVE_C);
 }

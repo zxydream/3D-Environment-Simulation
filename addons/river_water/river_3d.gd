@@ -8,7 +8,7 @@ extends Path3D
 ## · 水深、流向、泡沫位置在载入时烘焙成一张小贴图，着色器直接查表[br]
 ## · 折射和河底光斑由水面着色器自己推算，不复制整屏画面，也不读取深度缓冲（只有"高"画质才会）[br]
 ## · 涟漪只在有物体入水时模拟，平静后自动休眠[br]
-## · 河面按段切分，看不到的部分不绘制
+## · 河面按段切分，看不到的部分不绘制，远处的自动换成低档（[member lod_distance]）
 
 ## 河面生成完毕。
 signal rebuilt
@@ -48,7 +48,11 @@ const BED := preload("textures/river_bed.jpg")
 
 const MAX_BODIES := 16
 const MAX_DROPS := 8
-const CHUNK := 8.0             # 每段河面的长度（米）
+const CHUNK := 8.0             # 每段河面的最短长度（米）。宽河的分段更长，每块接近正方形
+const MAX_CHUNKS := 64         # 很长的河改为加长每段，绘制次数有上限
+const LANE := 24.0             # 很宽的河横向也分块，每块最宽这么多米
+const FAR_ERROR := 0.02        # 远处网格变稀后，允许偏离原来位置多少米
+const REFERENCE_FOV := 50.0    # 换档距离以这个视角为准
 const MAX_TEXELS := 60000      # 河道贴图的上限，控制烘焙时间
 const RAYS_PER_FRAME := 12000
 const NOWHERE := Vector2(INF, INF)
@@ -75,6 +79,11 @@ const STEP_ALL := 3            # 重新探测河床
 var style: Style = Style.CLEAR_STREAM: set = _set_style, get = _get_style
 ## 水的全部外观参数。
 @export var look: RiverLook: set = _set_look
+
+@export_group("性能")
+## 这个距离以外的河段自动换成低档画面和更稀的网格，过渡是连续的，看不出切换。0 = 不换。
+## 运行时可随时改。窄视角（瞄准镜）和正交相机会自动换算。
+@export_range(0.0, 300.0, 1.0, "or_greater", "suffix:m") var lod_distance := 40.0: set = _set_lod_distance
 
 @export_group("河床")
 @export var bed := Bed.TERRAIN: set = _set_bed
@@ -109,9 +118,13 @@ var style: Style = Style.CLEAR_STREAM: set = _set_style, get = _get_style
 @export_tool_button("重新生成河流", "Reload") var _rebuild_button: Callable = rebuild
 
 var _material: ShaderMaterial
-var _edge: ShaderMaterial            # 低档：岸边的半透明层；其它档为空
-var _chunks: Array[RID] = []
+var _solid: ShaderMaterial           # 低档的不透明层。选中、高档时用在远处的河段
+var _edge: ShaderMaterial            # 低档的岸边半透明层
+var _chunks: Array[RID] = []         # 近处的河段在前，远处用的在后
 var _meshes: Array[ArrayMesh] = []
+var _near_count := 0
+var _radius := PackedFloat32Array()  # 每块从中心到角的距离
+var _zoom := 1.0
 var _pending := 0
 var _building := false
 var _rows_dirty := true
@@ -129,6 +142,7 @@ var _side := PackedVector3Array()    # 指向右岸
 var _half := PackedFloat32Array()    # 河宽的一半
 var _ext := PackedFloat32Array()     # 网格半宽（含伸入岸坡的部分）
 var _slope := PackedFloat32Array()   # 坡度
+var _bend := PackedFloat32Array()    # 与下一个断面的夹角
 var _reach := 1.0                    # 最大的网格半宽，也是河道贴图覆盖的半宽
 var _cells := PackedInt32Array()     # 平面网格 -> 最近的横断面，供快速定位
 var _cell := 0.3
@@ -261,7 +275,7 @@ static func style_names() -> PackedStringArray:
 
 
 func get_statistics() -> Dictionary:
-	return {length = _length, chunks = _chunks.size(), map = _map_size, bodies = _bodies.size(), rippling = _awake > 0.0, ripple_map = _win_res}
+	return {length = _length, chunks = _near_count, map = _map_size, bodies = _bodies.size(), rippling = _awake > 0.0, ripple_map = _win_res}
 
 
 # ------------------------------------------------------------------ 生命周期
@@ -310,6 +324,11 @@ func _process(delta: float) -> void:
 	if Engine.is_editor_hint() and not preview_in_editor:
 		return
 	_advance(delta)
+	if lod_distance > 0.0 and not Engine.is_editor_hint():
+		var zoom := _view_zoom()
+		if absf(zoom / _zoom - 1.0) > 0.05:
+			_zoom = zoom
+			_update_lod()
 	if ripples and _state and not Engine.is_editor_hint():
 		_update_ripples(delta)
 
@@ -386,6 +405,7 @@ func _ensure_rows() -> bool:
 	_half.resize(n)
 	_ext.resize(n)
 	_slope.resize(n)
+	_bend.resize(n)
 	for i in n:
 		_pos[i] = _line.sample_baked(i * _step, true)
 	var flat := Vector3.FORWARD
@@ -396,6 +416,8 @@ func _ensure_rows() -> bool:
 		_dir[i] = d.normalized() if d.length_squared() > 1e-8 else flat.normalized()
 		_side[i] = flat.normalized().cross(Vector3.UP)
 		_slope[i] = maxf(-d.y / maxf(flat.length(), 1e-4), 0.0)
+	for i in n:
+		_bend[i] = _dir[i].angle_to(_dir[mini(i + 1, n - 1)])
 	var overlap := bank_overlap if bed == Bed.TERRAIN else 0.12
 	for i in n:
 		var k := width_profile.sample_baked(float(i) / (n - 1)) if width_profile else 1.0
@@ -766,14 +788,20 @@ func _load_style(v: Style) -> RiverLook:
 
 
 func _shader_key() -> StringName:
-	var low := quality == Quality.LOW
-	match _get_look().shading:
-		RiverLook.Shading.TOON: return &"toon_solid" if low else &"toon"
-		RiverLook.Shading.LOW_POLY: return &"low_poly_solid" if low else &"low_poly"
-	if low:
-		return &"low_solid"
+	if quality == Quality.LOW:
+		return StringName(_low_key() + "_solid")
+	if _get_look().shading != RiverLook.Shading.REALISTIC:
+		return _low_key()
 	# 虚拟河床下面没有真实的河底，屏幕折射无从谈起
 	return &"high" if quality == Quality.HIGH and bed == Bed.TERRAIN else &"medium"
+
+
+## 低档岸边层的着色器，加上 _solid 就是不透明层。
+func _low_key() -> StringName:
+	match _get_look().shading:
+		RiverLook.Shading.TOON: return &"toon"
+		RiverLook.Shading.LOW_POLY: return &"low_poly"
+	return &"low"
 
 
 func _build_material() -> void:
@@ -782,22 +810,29 @@ func _build_material() -> void:
 	var key := _shader_key()
 	if _material.shader != SHADERS[key]:
 		_material.shader = SHADERS[key]
+	_solid = null
 	_edge = null
-	if quality == Quality.LOW:
+	if quality == Quality.LOW or lod_distance > 0.0:
 		_edge = ShaderMaterial.new()
-		_edge.shader = SHADERS[StringName(key.trim_suffix("_solid"))]
+		_edge.shader = SHADERS[_low_key()]
+		_solid = _material
+		if quality != Quality.LOW:
+			_solid = ShaderMaterial.new()
+			_solid.shader = SHADERS[StringName(_low_key() + "_solid")]
 	_set_param(&"ripple_tex", RIPPLES)
 	_set_param(&"caustic_tex", CAUSTICS)
 	_set_param(&"river_map", _map)
 	_set_param(&"river_length", _length)
 	_set_param(&"map_reach", _reach)
-	# 高档的河底来自屏幕折射，不需要再直接透出；中档在深水处只透出一点，能看到水下的物体又不会有重影
-	var see := 0.45 if bed == Bed.TERRAIN and quality != Quality.HIGH else 0.0
-	_set_param(&"see_through", see)
-	_set_param(&"see_deep", see * 0.4 if quality == Quality.MEDIUM else 0.0)
+	_set_param(&"see_through", 0.45 if bed == Bed.TERRAIN else 0.0)
 	_set_param(&"shoal", _rim)
 	_set_param(&"edge_fade", 0.03 if bed == Bed.TERRAIN else 0.03 + depth * 0.16)
-	_set_param(&"rim", _rim if _edge else 1e9)
+	_set_param(&"rim", _rim)
+	_set_param(&"see_deep", 0.0)
+	if quality != Quality.LOW:
+		_material.set_shader_parameter(&"rim", 1e9)    # 近处只有一层
+		if bed == Bed.TERRAIN:    # 中档在深水处也透出一点真实的河底，能看到水下的物体，又不会有重影
+			_material.set_shader_parameter(&"see_deep", 0.18)
 	_set_param(&"touch_window", Vector4.ZERO)
 	_apply_look()
 	_advance(0.0)
@@ -807,6 +842,8 @@ func _set_param(id: StringName, value: Variant) -> void:
 	_material.set_shader_parameter(id, value)
 	if _edge:
 		_edge.set_shader_parameter(id, value)
+		if _solid != _material:
+			_solid.set_shader_parameter(id, value)
 
 
 func _apply_look() -> void:
@@ -816,7 +853,10 @@ func _apply_look() -> void:
 	l.apply_to(_material)
 	if _edge:
 		l.apply_to(_edge)
-	_set_param(&"bed_tex", l.bed_texture if l.bed_texture else BED)
+		if _solid != _material:
+			l.apply_to(_solid)
+	for id: StringName in [&"bed_tex", &"bed_sharp"]:
+		_set_param(id, l.bed_texture if l.bed_texture else BED)
 
 
 ## 推进水流动画。各相位都在脚本里累加并取余：流速可以随时渐变，长时间运行也不损失精度。
@@ -841,52 +881,118 @@ func _advance(delta: float) -> void:
 
 func _build_chunks() -> void:
 	_free_chunks()
-	var world := get_world_3d()
-	if world == null:
+	if get_world_3d() == null:
 		return
-	var coarse := _get_look().shading == RiverLook.Shading.LOW_POLY
-	var cell := clampf(width / 6.0, 0.35, 1.2) if coarse else _step
+	var faceted := _get_look().shading == RiverLook.Shading.LOW_POLY
+	var cell := clampf(width / 6.0, 0.35, 1.2) if faceted else _step
 	var count := maxi(roundi(_length / cell), 2)
-	var per := maxi(roundi(CHUNK / (_length / count)), 2)
+	var across := width + bank_overlap * 2.0
+	var lanes := clampi(ceili(across / LANE), 1, 5)
+	var per := maxi(roundi(maxf(maxf(CHUNK, across / lanes * 0.8), _length / MAX_CHUNKS) / (_length / count)), 2)
+	var cols := clampi(roundi(across / (cell if faceted else clampf(width / 9.0, 0.14, 0.7))), 4, 26)
+	cols = ceili(float(cols) / lanes)
+	var scatter := cell if faceted else 0.0
+	var parts: Array[PackedInt32Array] = []    # 每段包含哪些断面
 	var i := 0
 	while i < count:
 		var last := mini(i + per, count)
 		if count - last < per / 3:
 			last = count
-		var mesh := _strip(i, last, count, cell if coarse else 0.0)
-		_meshes.append(mesh)
-		var rid := RenderingServer.instance_create2(mesh.get_rid(), world.scenario)
-		RenderingServer.instance_set_custom_aabb(rid, mesh.get_aabb().grow(_get_look().wave_height * 2.0 + 0.05))
-		RenderingServer.instance_geometry_set_cast_shadows_setting(rid, RenderingServer.SHADOW_CASTING_SETTING_OFF)
-		RenderingServer.instance_set_transform(rid, global_transform)
-		RenderingServer.instance_set_visible(rid, is_visible_in_tree())
-		RenderingServer.instance_attach_object_instance_id(rid, get_instance_id())
-		_chunks.append(rid)
+		parts.append(PackedInt32Array(range(i, last + 1)))
 		i = last
+	for rows in parts:
+		for lane in lanes:
+			_add_chunk(_strip(rows, count, lane, lanes, cols, scatter, _material, _edge if quality == Quality.LOW else null))
+	_near_count = _chunks.size()
+	if lod_distance > 0.0:
+		var few := cols if faceted else maxi(ceili(across / lanes / 1.1), 2)
+		for rows in parts:
+			var thin := rows if faceted else _thin_out(rows, count)
+			for lane in lanes:
+				_add_chunk(_strip(thin, count, lane, lanes, few, scatter, _solid, _edge))
+	_update_lod()
 
 
-## 一段河面。scatter > 0 时随机错开顶点（低多边形用），折面大小不一。
-func _strip(from: int, to: int, total: int, scatter: float) -> ArrayMesh:
-	var cell := scatter if scatter > 0.0 else clampf(width / 9.0, 0.14, 0.7)
-	var cols := clampi(roundi((width + bank_overlap * 2.0) / cell), 4, 26)
+func _add_chunk(mesh: ArrayMesh) -> void:
+	_meshes.append(mesh)
+	var box := mesh.get_aabb().grow(_get_look().wave_height * 2.0 + 0.05)
+	_radius.append(box.size.length() * 0.5)
+	var rid := RenderingServer.instance_create2(mesh.get_rid(), get_world_3d().scenario)
+	RenderingServer.instance_set_custom_aabb(rid, box)
+	RenderingServer.instance_geometry_set_cast_shadows_setting(rid, RenderingServer.SHADOW_CASTING_SETTING_OFF)
+	RenderingServer.instance_set_transform(rid, global_transform)
+	RenderingServer.instance_set_visible(rid, is_visible_in_tree())
+	RenderingServer.instance_attach_object_instance_id(rid, get_instance_id())
+	_chunks.append(rid)
+
+
+## 远处用的断面：直的河段隔得远一些，弯的地方保持密，偏差不超过 FAR_ERROR。
+func _thin_out(rows: PackedInt32Array, total: int) -> PackedInt32Array:
+	var gap := _length / total
+	var bend := 0.0
+	for r in range(int(rows[0] * gap / _step), mini(ceili(rows[-1] * gap / _step) + 1, _rows)):
+		bend = maxf(bend, _bend[r])
+	bend *= gap / _step
+	var skip := clampi(int(sqrt(8.0 * FAR_ERROR / maxf(bend * (gap + _reach * bend), 1e-6))), 1, maxi(int(1.5 / gap), 1))
+	var out := PackedInt32Array()
+	for i in range(0, rows.size() - 1, skip):
+		out.append(rows[i])
+	out.append(rows[-1])
+	return out
+
+
+## 按距离在近、远两套河段之间切换。整个判断由引擎完成，脚本只在视角变化时更新一次距离。
+func _update_lod() -> void:
+	if _chunks.is_empty():
+		return
+	var far := lod_distance * _zoom
+	var size := global_basis.get_scale()
+	var grown := maxf(size.x, maxf(size.y, size.z))
+	for i in _chunks.size():
+		var cut := far + _radius[i] * grown if far > 0.0 else 0.0
+		RenderingServer.instance_geometry_set_visibility_range(_chunks[i], 0.0 if i < _near_count else cut, cut if i < _near_count else 0.0,
+				0.0, 0.0, RenderingServer.VISIBILITY_RANGE_FADE_DISABLED)
+	_set_param(&"lod_fade", Vector2(far * 0.55, far) if far > 0.0 else Vector2(1e8, 2e8))
+
+
+## 画面放大倍率。瞄准镜（窄视角）和正交相机里的河看起来更大，换档距离要按比例拉远。
+func _view_zoom() -> float:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return 1.0
+	# 透视：1/tan(半视角)；正交：2/画面高度(米)
+	var k := absf(cam.get_camera_projection().y.y) * tan(deg_to_rad(REFERENCE_FOV * 0.5))
+	if cam.projection == Camera3D.PROJECTION_ORTHOGONAL:
+		var up := global_basis.y.normalized()
+		var to_river := global_position - cam.global_position
+		var slant := -cam.global_basis.z.normalized().dot(up)
+		k *= absf(to_river.dot(up) / slant) if absf(slant) > 0.15 else to_river.length()
+	return clampf(k, 0.3, 20.0)
+
+
+## 一块河面。rows 是要用到的断面，lane 是横向第几块。edge 不为空时拆成不透明和岸边两层。
+## scatter > 0 时随机错开顶点（低多边形用），折面大小不一。
+func _strip(rows: PackedInt32Array, total: int, lane: int, lanes: int, cols: int, scatter: float, main: ShaderMaterial, edge: ShaderMaterial) -> ArrayMesh:
 	var lift := 0.02 if bed == Bed.VIRTUAL else 0.0     # 直接铺在平地上时，抬高一点避免闪烁
 	var points := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var tangents := PackedFloat32Array()
 	var uv := PackedVector2Array()
 	var uv2 := PackedVector2Array()
-	var main := PackedInt32Array()
-	var edge := PackedInt32Array()     # 低档的岸边层
-	for i in range(from, to + 1):
+	var main_index := PackedInt32Array()
+	var edge_index := PackedInt32Array()
+	var all := cols * lanes
+	for i in rows:
 		var s := _length * i / total
 		var e := _value(_ext, s)
-		for c in cols + 1:
-			var x := (float(c) / cols * 2.0 - 1.0) * e
+		for k in cols + 1:
+			var c := lane * cols + k
+			var x := (float(c) / all * 2.0 - 1.0) * e
 			var at := s
-			if scatter > 0.0 and c > 0 and c < cols and i > 0 and i < total:
+			if scatter > 0.0 and c > 0 and c < all and i > 0 and i < total:
 				var r := hash(i * 7919 + c * 104729)
-				x += ((r % 1000) / 1000.0 - 0.5) * cell * 0.62
-				at += (((r >> 10) % 1000) / 1000.0 - 0.5) * cell * 0.62
+				x += ((r % 1000) / 1000.0 - 0.5) * scatter * 0.62
+				at += (((r >> 10) % 1000) / 1000.0 - 0.5) * scatter * 0.62
 			var side := _sample(_side, at).normalized()
 			var normal := side.cross(_sample(_dir, at)).normalized()
 			points.append(_sample(_pos, at) + side * x + normal * lift)
@@ -895,17 +1001,17 @@ func _strip(from: int, to: int, total: int, scatter: float) -> ArrayMesh:
 			uv.append(Vector2(x, at))
 			uv2.append(Vector2(_value(_half, at), 0.0))
 	var w := cols + 1
-	for r in to - from:
+	for r in rows.size() - 1:
 		for c in cols:
 			var q := r * w + c
 			var quad: Array[int] = [q, q + w, q + 1, q + 1, q + w, q + w + 1]
-			if (r + from + c) % 2 != 0:
+			if (rows[r] + lane * cols + c) % 2 != 0:
 				quad = [q, q + w + 1, q + 1, q, q + w, q + w + 1]
-			var layers := _layers_in(Rect2(uv[q], Vector2.ZERO).expand(uv[q + 1]).expand(uv[q + w]).expand(uv[q + w + 1])) if _edge else 1
+			var layers := _layers_in(Rect2(uv[q], Vector2.ZERO).expand(uv[q + 1]).expand(uv[q + w]).expand(uv[q + w + 1])) if edge else 1
 			if layers & 1:
-				main.append_array(quad)
+				main_index.append_array(quad)
 			if layers & 2:
-				edge.append_array(quad)
+				edge_index.append_array(quad)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = points
@@ -914,7 +1020,7 @@ func _strip(from: int, to: int, total: int, scatter: float) -> ArrayMesh:
 	arrays[Mesh.ARRAY_TEX_UV] = uv
 	arrays[Mesh.ARRAY_TEX_UV2] = uv2
 	var mesh := ArrayMesh.new()
-	for part: Array in [[main, _material], [edge, _edge]]:
+	for part: Array in [[main_index, main], [edge_index, edge]]:
 		if not part[0].is_empty():
 			arrays[Mesh.ARRAY_INDEX] = part[0]
 			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -940,6 +1046,8 @@ func _free_chunks() -> void:
 		RenderingServer.free_rid(rid)
 	_chunks.clear()
 	_meshes.clear()
+	_radius.clear()
+	_near_count = 0
 
 
 # ------------------------------------------------------------------ 涟漪
@@ -1282,6 +1390,15 @@ func _set_flow_speed(v: float) -> void:
 func _set_quality(v: Quality) -> void:
 	quality = v
 	_request(STEP_MESH)
+
+
+func _set_lod_distance(v: float) -> void:
+	var had := lod_distance > 0.0
+	lod_distance = maxf(v, 0.0)
+	if had != (lod_distance > 0.0):
+		_request(STEP_MESH)    # 需要生成或去掉远处用的那一套
+	else:
+		_update_lod()
 
 
 func _set_style(v: Style) -> void:
