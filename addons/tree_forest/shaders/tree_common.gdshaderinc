@@ -92,7 +92,7 @@ vec3 leaf_color(float tone, vec4 rnd, float ao, float cluster, bool is_srgb) {
 
 // 朝上、露在外面的地方先积雪
 float snow_on(vec3 n_world, float ao, float grain) {
-	return snow_cover > 0.0 ? smoothstep(0.0, 0.40, snow_cover * 1.25 - (1.0 - grain) * 0.7 * (1.0 - 0.6 * snow_cover)) * smoothstep(-0.40, 0.70, n_world.y + (grain - 0.5) * 1.1) * smoothstep(0.15, 0.70, ao) : 0.0;
+	return snow_cover > 0.0 ? smoothstep(0.0, 0.40, snow_cover * 1.25 - (1.0 - grain) * 0.7 * (1.0 - 0.6 * snow_cover)) * smoothstep(-0.40, 0.70, n_world.y + (grain - 0.5) * 1.7) * smoothstep(0.15, 0.70, ao) : 0.0;
 }
 
 vec3 snow_color(bool is_srgb) {

@@ -83,7 +83,8 @@ void fragment() {
 #ifdef LOOK_LOW_POLY
 	vec4 tex = vec4(0.5, 0.5, 1.0, 1.0);
 #else
-	vec4 tex = texture(leaf_map, UV);
+	// 投影取模糊的一级，叶簇连成一团：单片叶子的影子比阴影贴图的像素还小，只会变成碎条
+	vec4 tex = v_misc.w > 0.5 ? textureLod(leaf_map, UV, 3.5) : texture(leaf_map, UV);
 	// 几乎侧对镜头的叶簇会被拉成一条条，让它淡出
 	vec3 flat_n = cross(dFdx(VERTEX), dFdy(VERTEX));
 	float facing = abs(dot(flat_n, v_misc.w > 0.5 ? vec3(0.0, 0.0, 1.0) : VIEW)) * inversesqrt(max(dot(flat_n, flat_n), 1e-20));
