@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="TreeSpecies" format=3]
+
+[ext_resource type="Script" path="res://addons/tree_forest/tree_species.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+weight = 1.0
+shape_seed = 21
+height = 11.0
+trunk_radius = 0.42
+gnarl = 1.3
+crown = 3
+crown_start = 0.24
+crown_radius = 5.2
+branches = 20
+branch_rise = 0.45
+twigs = 6
+leaf = 2
+leaf_clusters = 1000
+cluster_size = 1.35
+leaf_dark = Color(0.1, 0.16, 0.05, 1)
+leaf_light = Color(0.32, 0.4, 0.12, 1)
+autumn_a = Color(0.6, 0.38, 0.12, 1)
+autumn_b = Color(0.42, 0.2, 0.08, 1)

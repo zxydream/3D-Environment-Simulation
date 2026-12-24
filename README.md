@@ -1,10 +1,10 @@
-# 3D Environment Simulation · 草地、河流、天空与天气
+# 3D Environment Simulation · 草地、河流、树林、天空与天气
 
-Godot 4.8 / Forward+。三个可以单独拷走的插件，加三个演示场景。打开项目按 **⌘B**（Windows / Linux 为 F5）运行，首次要编译着色器，约 2 秒。
+Godot 4.8 / Forward+。四个可以单独拷走的插件，加三个演示场景。打开项目按 **⌘B**（Windows / Linux 为 F5）运行，首次要编译着色器，约 2 秒。
 
 | 场景 | 内容 |
 |---|---|
-| `demo/weather.tscn`（默认） | 高山河谷，三个插件一起用：昼夜、七种天气，草和河跟着下雨、涨水、积雪 |
+| `demo/weather.tscn`（默认） | 高山河谷，四个插件一起用：昼夜、七种天气、三千棵树，草、树和河跟着下雨、涨水、积雪 |
 | `demo/main.tscn` | 10×10 米草地：风浪、压草轨迹、密度、8 种风格 |
 | `demo/river.tscn` | 20×14 米河谷：流动的河、漂浮物、涟漪、6 种风格，草自动避开水面 |
 
@@ -29,18 +29,19 @@ Godot 4.8 / Forward+。三个可以单独拷走的插件，加三个演示场景
 ```
 addons/meadow_grass/   草地插件
 addons/river_water/    河流插件
-addons/sky_weather/    天空与天气插件。三者互不依赖，用哪个就拷哪个文件夹，放在一起会自动配合
+addons/tree_forest/    树林插件
+addons/sky_weather/    天空与天气插件。四者互不依赖，用哪个就拷哪个文件夹，放在一起会自动配合
 demo/                  演示场景。插件不依赖它，可以删
 ```
 
 **怎么用到其它项目、参数说明、性能建议**：
-[草地插件](addons/meadow_grass/README.md) · [河流插件](addons/river_water/README.md) · [天空与天气插件](addons/sky_weather/README.md)
+[草地插件](addons/meadow_grass/README.md) · [河流插件](addons/river_water/README.md) · [树林插件](addons/tree_forest/README.md) · [天空与天气插件](addons/sky_weather/README.md)
 
 ## 实测性能
 
 Apple M6，1920×1080，4×MSAA，关闭垂直同步，固定镜头，在编辑器内嵌窗口里运行。没有在其它设备上测过帧率。
 
-**天气场景**，64×64 米草地、320 米长的河、群山，三个插件用同一档画质。整帧 GPU 时间：
+**天气场景**，64×64 米草地、320 米长的河、群山，各插件用同一档画质。整帧 GPU 时间（没有树林）：
 
 | 画质 | 晴 | 雨、雷暴 | 雪 |
 |---|---|---|---|
@@ -49,6 +50,8 @@ Apple M6，1920×1080，4×MSAA，关闭垂直同步，固定镜头，在编辑�
 | 高 | 6.9 ms | 7.7 ms | |
 
 其中天空与天气占 0.4–0.9 ms。中档约 200 帧。
+
+**加上树林**，420×420 米、3002 棵树。中档整帧 5.8–6.7 ms，其中树 2.0–4.7 ms，站在林子里最贵。各视角的数字见[树林插件说明](addons/tree_forest/README.md)。
 
 **草地场景**，写实野草地，密度 1 倍：
 

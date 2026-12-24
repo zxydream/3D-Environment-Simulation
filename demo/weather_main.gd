@@ -1,9 +1,10 @@
 extends Node3D
-## 天气演示：SkyWeather3D 带动草地和河流一起变化。三个插件互不依赖，放进同一个场景就会自动配合。
+## 天气演示：SkyWeather3D 带动草地、河流和树林一起变化。四个插件互不依赖，放进同一个场景就会自动配合。
 
 @export var sky: SkyWeather3D
 @export var river: River3D
 @export var field: GrassField3D
+@export var forest: TreeField3D
 @export var landscape: Node3D
 @export var ball: RigidBody3D
 @export var camera: Camera3D
@@ -56,6 +57,10 @@ func _build_panel() -> void:
 	hud.add_title("时间")
 	hud.add_slider(&"hour", "时刻", 0.0, 24.0, sky.time_of_day, "%.1f 时")
 	hud.add_check(&"flow", "时间流逝", sky.day_length > 0.0)
+	hud.add_title("树木")
+	hud.add_check(&"forest", "显示树林", true)
+	hud.add_slider(&"autumn", "秋色", 0.0, 1.0, forest.autumn)
+	hud.add_slider(&"leaves", "树叶", 0.0, 1.0, forest.leaf_amount)
 	hud.add_title("画面")
 	hud.add_style(STYLES, 0)
 	hud.add_quality(PackedStringArray(["低", "中", "高"]), sky.quality)
@@ -73,14 +78,16 @@ func set_quality(i: int) -> void:
 	sky.quality = i as SkyWeather3D.Quality
 	river.quality = i as River3D.Quality
 	field.quality = i as GrassField3D.Quality
+	forest.quality = i as TreeField3D.Quality
 	hud.select_quality(i)
 
 
-## 三个插件各有各的风格参数，这里把它们一起换掉，再让演示用的石头、远山和小球配套。
+## 四个插件各有各的风格参数，这里把它们一起换掉，再让演示用的石头、远山和小球配套。
 func set_style(i: int) -> void:
 	var toon := i == 1
 	sky.style = SkyWeather3D.Style.TOON if toon else SkyWeather3D.Style.REALISTIC
 	field.style = GrassField3D.Style.TOON_FIELD if toon else GrassField3D.Style.MEADOW
+	forest.style = TreeField3D.Style.TOON if toon else TreeField3D.Style.REALISTIC
 	river.style = River3D.Style.TOON if toon else River3D.Style.CLEAR_STREAM
 	for m: ShaderMaterial in [rocks[0].material, landscape.mountain_material]:
 		m.set_shader_parameter(&"look", i)
@@ -97,6 +104,9 @@ func _on_setting(id: StringName, v: float) -> void:
 		&"weather": sky.weather = int(v)
 		&"hour": sky.time_of_day = v
 		&"flow": sky.day_length = DAY_MINUTES if v > 0.5 else 0.0
+		&"forest": forest.visible = v > 0.5
+		&"autumn": forest.autumn = v
+		&"leaves": forest.leaf_amount = v
 		&"auto": sky.auto_change = 1.0 if v > 0.5 else 0.0
 
 
@@ -184,6 +194,16 @@ func run_benchmark() -> void:
 		await get_tree().create_timer(1.0).timeout
 		var m := await _measure()
 		lines.append("%s　%.0f FPS　帧 %.2f ms　GPU %.2f ms" % [SkyWeather3D.weather_names()[w], 1000.0 / m.x, m.x, m.y])
+	# 晴天再测一次没有树的，差值就是树林的开销
+	sky.jump_to(SkyWeather3D.Weather.CLEAR)
+	var had := forest.visible
+	for on: bool in [false, true]:
+		forest.visible = on
+		await get_tree().create_timer(0.6).timeout
+		var m := await _measure()
+		lines.append("晴，%s　帧 %.2f ms　GPU %.2f ms" % ["有树" if on else "没有树", m.x, m.y])
+	forest.visible = had
+	lines.append("树 %d 棵" % forest.get_tree_count())
 	DisplayServer.window_set_vsync_mode(_vsync)
 	camera.set_process(true)
 	field.adaptive = adapt

@@ -194,7 +194,8 @@ func add_choices(id: StringName, items: PackedStringArray, selected: int, column
 
 func select_choice(id: StringName, i: int) -> void:
 	if _choices.has(id) and i < _choices[id].size():
-		(_choices[id][i] as Button).set_pressed_no_signal(true)
+		for k in _choices[id].size():      # 不发信号的设置不会自动弹起同组的其它按钮
+			(_choices[id][k] as Button).set_pressed_no_signal(k == i)
 
 
 func add_check(id: StringName, text: String, value: bool) -> void:

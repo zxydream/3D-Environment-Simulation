@@ -23,6 +23,20 @@
 [ext_resource type="Script" path="res://demo/actors/orbit_camera.gd" id="21_ilie3"]
 [ext_resource type="Script" path="res://demo/ui/hud.gd" id="22_bcstw"]
 
+[ext_resource type="Script" path="res://addons/tree_forest/tree_field_3d.gd" id="23_trees"]
+
+[sub_resource type="Gradient" id="Gradient_woods"]
+offsets = PackedFloat32Array(0.06, 0.12, 0.3, 0.5)
+colors = PackedColorArray(0, 0, 0, 1, 0.16, 0.16, 0.16, 1, 0.5, 0.5, 0.5, 1, 1, 1, 1, 1)
+
+[sub_resource type="GradientTexture2D" id="GradientTexture2D_woods"]
+gradient = SubResource("Gradient_woods")
+width = 128
+height = 128
+fill = 1
+fill_from = Vector2(0.5, 0.5)
+fill_to = Vector2(1, 0.5)
+
 [sub_resource type="Curve3D" id="Curve3D_vqdxo"]
 _data = {
 "points": PackedVector3Array(-11.916537, 0.16444822, 6.5540953, 11.916537, -0.16444822, -6.5540953, -160, 2.208, 8, -11.662826, 0.160947, 4.603747, 11.662826, -0.160947, -4.603747, -120, 1.656, -14, -10.746811, 0.148306, -0.32566094, 10.746811, -0.148306, 0.32566094, -84, 1.1592, -22, -8.16, 0.112608, -2.72, 8.16, -0.112608, 2.72, -54, 0.7452, -12, -5.993378, 0.08270862, -1.2842953, 5.993378, -0.08270862, 1.2842953, -30, 0.414, -4, -5.5785446, 0.076983914, -0.9024115, 5.5785446, -0.076983914, 0.9024115, -12, 0.1656, -3, -4.763485, 0.06573609, -0.47634852, 4.763485, -0.06573609, 0.47634852, 4, -0.0552, 1.5, -4.605935, 0.0635619, 1.305015, 4.605935, -0.0635619, -1.305015, 18, -0.2484, 0, -5.6622257, 0.07813872, 1.7880713, 5.6622257, -0.07813872, -1.7880713, 34, -0.4692, -7, -7.5494237, 0.10418205, -1.3588961, 7.5494237, -0.10418205, 1.3588961, 56, -0.7728, -12, -9.861017, 0.13608204, -4.0060387, 9.861017, -0.13608204, 4.0060387, 84, -1.1592, 2, -12.884259, 0.17780277, -0.67811894, 12.884259, -0.17780277, 0.67811894, 120, -1.656, 14, -13.335897, 0.18403539, 2.6671796, 13.335897, -0.18403539, -2.6671796, 160, -2.208, 6),
@@ -88,11 +102,12 @@ height = 1.1
 radial_segments = 22
 rings = 6
 
-[node name="WeatherDemo" type="Node3D" unique_id=775340892 node_paths=PackedStringArray("sky", "river", "field", "landscape", "ball", "camera", "hud", "drifters", "rocks")]
+[node name="WeatherDemo" type="Node3D" unique_id=775340892 node_paths=PackedStringArray("sky", "river", "field", "forest", "landscape", "ball", "camera", "hud", "drifters", "rocks")]
 script = ExtResource("1_lyb76")
 sky = NodePath("SkyWeather3D")
 river = NodePath("River3D")
 field = NodePath("GrassField3D")
+forest = NodePath("TreeField3D")
 landscape = NodePath("Landscape")
 ball = NodePath("Actors/PlayerBall")
 camera = NodePath("OrbitCamera")
@@ -293,6 +308,15 @@ adaptive = true
 ground_mode = 1
 ground_resolution = 0.3
 ground_material = ExtResource("6_jml32")
+
+[node name="TreeField3D" type="Node3D" parent="."]
+script = ExtResource("23_trees")
+size = Vector2(420, 420)
+density = 2.6
+clustering = 0.55
+density_mask = SubResource("GradientTexture2D_woods")
+edge_softness = 30.0
+clearance = 1.8
 
 [node name="Splash" type="Node3D" parent="." unique_id=738272807 node_paths=PackedStringArray("river")]
 script = ExtResource("15_skw5v")
