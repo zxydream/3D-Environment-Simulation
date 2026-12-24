@@ -1,0 +1,121 @@
+// 树叶：带镂空的八边形叶簇，走不透明管线（没有半透明排序和过度混合）
+#include "tree_common.gdshaderinc"
+
+uniform sampler2D leaf_map : filter_linear_mipmap_anisotropic, repeat_disable, hint_default_white;   // R 深浅 G 叶面朝向 B 互相遮挡 A 轮廓（距离场）
+uniform vec3 shadow_tint : source_color = vec3(0.42, 0.50, 0.66);
+
+varying vec4 v_light;     // 只在 fragment 里写，见 tree_leaf_light
+varying vec2 v_base;      // 树冠遮蔽，真实阴影的比重
+varying vec4 v_rnd;
+varying vec4 v_misc;      // 叶簇随机色调，淡出，阵风亮度，细节强度
+varying vec3 v_side;      // 叶簇横向（视图空间），给每片叶子单独的朝向
+
+void vertex() {
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	vec3 cam = MAIN_CAM_INV_VIEW_MATRIX[3].xyz;
+	vec3 middle = origin + MODEL_MATRIX[1].xyz * tree_height * 0.5;
+	float dist = distance(cam, middle);
+	v_rnd = tree_random(origin);
+
+	// ---- 连续 LOD：不重要的叶簇缩小，剩下的长大补足覆盖 ----
+	float order = CUSTOM0.w;
+	float k = mix(1.0, lod_keep.x, smoothstep(lod_distance.x * 0.5, lod_distance.x * 0.97, dist));
+	k = mix(k, lod_keep.y, smoothstep(mix(lod_distance.x, lod_distance.y, 0.25), lod_distance.y * 0.97, dist));
+	if (IN_SHADOW_PASS) {
+		k = lod_keep.y;       // 投影固定用最省的一级
+	}
+	k *= mix(0.12, 1.0, leaf_amount) * step(0.001, leaf_amount);
+	float grow = order > 0.0 ? sat((k * 1.12 - order) / (0.12 * k + 1e-4)) : 1.0;
+	grow *= mix(1.0, smoothstep(0.0, 0.9, leaf_amount), 0.45) * inversesqrt(max(min(k / mix(0.12, 1.0, leaf_amount), 1.0), 0.05)) ;
+#ifdef LOOK_LOW_POLY
+	grow = smoothstep(0.0, 1.0, leaf_amount);
+#endif
+	if (grow < 0.01) {
+		VERTEX = vec3(0.0, 0.0, 8.0);      // 收起的叶簇退化成一个点
+	} else {
+		vec3 offset = (VERTEX - CUSTOM0.xyz) * grow;
+		vec3 world = (MODEL_MATRIX * vec4(CUSTOM0.xyz, 1.0)).xyz;
+		vec3 arm = mat3(MODEL_MATRIX) * offset;
+		vec2 bend = trunk_bend(origin, v_rnd, TIME);
+		float h = CUSTOM0.y / tree_height;
+		world += vec3(bend.x, -dot(bend, bend) * 0.5 / tree_height, bend.y) * h * h;
+		world += limb_sway(COLOR.r, COLOR.g / 0.6, bend, TIME);
+		float force = length(bend) / (tree_height * 0.055);
+#ifndef LOOK_LOW_POLY
+		if (!IN_SHADOW_PASS && dist < lod_distance.y) {
+			// 叶簇自己的抖动；雨点打上去猛地一沉
+			float p = COLOR.a * 47.0 + COLOR.r * 13.0;
+			float t = TIME * (4.2 + 2.6 * COLOR.a);
+			vec3 axis = normalize(vec3(sin(p), 0.35, cos(p)));
+			float a = (sin(t + p) * 0.6 + sin(t * 1.73 + p * 2.0) * 0.4) * (0.03 + force * 0.20);
+			if (rain > 0.0) {
+				float beat = TIME * (1.1 + COLOR.a) + p;
+				float hit = step(fract(sin(floor(beat) * 12.9898 + p) * 43758.5453), rain * 0.7);
+				a += hit * exp(-fract(beat) * 6.0) * sin(fract(beat) * 22.0) * 0.16;
+			}
+			a *= 1.0 - smoothstep(lod_distance.x, lod_distance.y, dist);
+			arm += cross(axis, arm) * a;
+		}
+		// 叶子被雨雪压低一点
+		world.y -= COLOR.g * (0.10 * wetness + 0.28 * snow_cover);
+#endif
+		world += arm;
+		vec3 n = normalize(mat3(MODEL_MATRIX) * NORMAL);
+		v_side = normalize(mat3(VIEW_MATRIX) * cross(n, arm + vec3(1e-4, 0.0, 0.0)));
+		VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
+		NORMAL = mat3(VIEW_MATRIX) * n;
+		v_misc.z = force;
+	}
+	float real = 1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist);
+	v_base = vec2(COLOR.b, real);
+	v_misc.x = COLOR.a;
+	v_misc.y = IN_SHADOW_PASS ? 1.0 : 1.0 - smoothstep(mix(lod_distance.z, lod_distance.w, 0.5), lod_distance.w, dist);
+	v_misc.w = 1.0 - smoothstep(lod_distance.x * 0.6, lod_distance.y, dist);
+}
+
+void fragment() {
+	float ao = sat(v_base.x);
+#ifdef LOOK_LOW_POLY
+	vec4 tex = vec4(0.5, 0.5, 1.0, 1.0);
+#else
+	vec4 tex = texture(leaf_map, UV);
+	if (v_misc.y < 0.999 && dither(FRAGCOORD.xy) >= v_misc.y) {
+		discard;
+	}
+	// 几乎侧对镜头的叶簇会被拉成一条条，让它淡出
+	vec3 flat_n = cross(dFdx(VERTEX), dFdy(VERTEX));
+	float facing = abs(dot(flat_n, VIEW)) * inversesqrt(max(dot(flat_n, flat_n), 1e-20));
+	// 只有一次剔除测试，边缘交给 MSAA 平滑
+	ALPHA = tex.a * smoothstep(0.04, 0.26, facing);
+	ALPHA_SCISSOR_THRESHOLD = 0.36;
+	ALPHA_ANTIALIASING_EDGE = 0.14;
+	ALPHA_TEXTURE_COORDINATE = vec2(0.0);
+#endif
+	vec3 n = normalize(NORMAL);
+#if !defined(LOOK_TOON) && !defined(LOOK_LOW_POLY)
+	n = normalize(n + v_side * ((tex.g - 0.5) * 1.1 * mix(0.35, 1.0, v_misc.w)));
+#endif
+	NORMAL = n;
+	vec3 n_world = (INV_VIEW_MATRIX * vec4(n, 0.0)).xyz;
+	float occ = mix(0.80, tex.b, mix(0.45, 1.0, v_misc.w));
+#ifdef LOOK_TOON
+	float tone = floor(sat(tex.r * 0.35 + 0.25 + sat(n_world.y * 0.5 + 0.5) * 0.5) * 4.0 + 0.5) / 4.0;
+	vec3 c = leaf_color(tone, v_rnd, mix(ao, 0.8, 0.6), 0.5, OUTPUT_IS_SRGB) * 1.25;
+#elif defined(LOOK_LOW_POLY)
+	vec3 c = leaf_color(0.35 + 0.3 * sat(n_world.y), v_rnd, ao, v_misc.x, OUTPUT_IS_SRGB) * 1.15;
+#else
+	vec3 c = leaf_color(tex.r, v_rnd, ao, v_misc.x, OUTPUT_IS_SRGB) * mix(0.55, 1.0, occ);
+	c *= 1.0 + 0.10 * v_misc.z;
+#endif
+	c *= mix(vec3(1.0), vec3(0.66, 0.72, 0.62), wetness);
+	float snow = snow_on(n_world, ao, sat(v_misc.x * 0.5 + tex.r * 0.6 + tex.b * 0.2 - 0.15));
+	ALBEDO = from_linear(mix(c, snow_color(OUTPUT_IS_SRGB), snow), OUTPUT_IS_SRGB);
+	v_light = vec4(ao, v_base.y, 1.0, snow);
+	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * mix(vec3(1.0), c * 4.0, sat(autumn)) * (translucency * mix(0.25, 1.0, ao) * occ * (1.0 - snow));
+	ROUGHNESS = mix(mix(0.62, 0.30, wetness), 0.9, snow);
+	SPECULAR = mix(0.14, 0.5, wetness) * ao;
+	AO = mix(0.30, 1.0, ao) * mix(1.0, occ, 0.5);
+	AO_LIGHT_AFFECT = 0.0;
+}
+
+#include "tree_leaf_light.gdshaderinc"

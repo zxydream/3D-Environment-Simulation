@@ -1,0 +1,130 @@
+// 远景：每棵树只有一个朝向镜头的面片，画面来自预先从 6×6 个方向拍好的贴图（半球八面体排列）。
+// 贴图里存的是深浅、遮蔽和法线，不是最终颜色，所以昼夜、四季、雨雪不需要重新拍。
+#include "tree_common.gdshaderinc"
+
+#define FRAMES 6.0
+
+uniform sampler2DArray shot_map : filter_linear_mipmap, repeat_disable;       // R 深浅 G 是不是叶子 B 遮蔽 A 覆盖率（预乘）
+uniform sampler2DArray shot_normal : filter_linear_mipmap, repeat_disable;    // RG 法线的球极投影（预乘）
+uniform float radius = 5.0;           // 包住整棵树的球
+uniform vec3 shadow_tint : source_color = vec3(0.42, 0.50, 0.66);
+
+varying vec4 v_light;                 // 只在 fragment 里写
+varying flat float v_real;
+varying flat vec4 v_rnd;
+varying flat vec3 v_weights;
+varying flat vec3 v_which;            // 树的变体，出现程度，随机色调
+varying vec4 v_q01;                   // 在三张照片里各自的位置，0..1 之外没有画面
+varying vec2 v_q2;
+varying flat vec4 v_cell;             // 第一张照片的格子，第二张相对它的偏移
+varying flat vec4 v_turn;             // 树的朝向（绕竖轴旋转），法线转回世界用
+
+vec3 frame_direction(vec2 cell) {
+	vec2 e = cell / (FRAMES - 1.0) * 2.0 - 1.0;
+	vec2 p = vec2(e.x + e.y, e.x - e.y) * 0.5;
+	return normalize(vec3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y));
+}
+
+vec2 frame_uv(vec2 cell, vec3 from, vec3 ray) {
+	vec3 d = frame_direction(cell);
+	vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), d));
+	vec3 up = cross(d, right);
+	vec3 hit = from - ray * (dot(from, d) / min(dot(ray, d), -0.05));     // 视线与这一张照片所在平面的交点
+	return vec2(dot(hit, right), -dot(hit, up)) / (radius * 2.0) + 0.5;
+}
+
+float inside(vec2 q) {
+	vec2 e = step(vec2(0.012), q) * step(q, vec2(0.988));
+	return e.x * e.y;
+}
+
+void vertex() {
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	float grown = length(MODEL_MATRIX[1].xyz);
+	vec3 middle = origin + MODEL_MATRIX[1].xyz * tree_height * 0.5;
+	vec3 cam = MAIN_CAM_INV_VIEW_MATRIX[3].xyz;
+	float dist = distance(cam, middle);
+	float shown = smoothstep(lod_distance.z, mix(lod_distance.z, lod_distance.w, 0.6), dist);
+	if (shown <= 0.0) {
+		VERTEX = vec3(0.0, 0.0, 8.0);
+	} else {
+		v_rnd = tree_random(origin);
+		mat3 turn = mat3(MODEL_MATRIX) / grown;
+		bool ortho = PROJECTION_MATRIX[3][3] > 0.5;
+		vec3 view = ortho ? INV_VIEW_MATRIX[2].xyz : normalize(cam - middle);
+		vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), view) + vec3(1e-5, 0.0, 0.0));
+		vec3 up = cross(view, right);
+		vec3 offset = (right * VERTEX.x + up * VERTEX.y) * radius * 2.0 * grown;
+
+		// 挑出最接近视线方向的三张照片
+		vec3 d = view * turn;
+		d.y = max(d.y, 0.0);
+		d /= abs(d.x) + d.y + abs(d.z);
+		vec2 grid = clamp(vec2(d.x + d.z, d.x - d.z) * 0.5 + 0.5, 0.0, 1.0) * (FRAMES - 1.0);
+		vec2 cell = min(floor(grid), FRAMES - 2.0);
+		vec2 f = grid - cell;
+		vec2 side = f.x > f.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+		v_weights = vec3(1.0 - max(f.x, f.y), abs(f.x - f.y), min(f.x, f.y));
+		vec3 from = offset * turn / grown;
+		vec3 ray = ortho ? -view : normalize(middle + offset - cam);
+		ray = ray * turn;
+		v_q01 = vec4(frame_uv(cell, from, ray), frame_uv(cell + side, from, ray));
+		v_q2 = frame_uv(cell + 1.0, from, ray);
+		v_cell = vec4(cell, side);
+
+		vec3 world = middle + offset;
+		vec2 bend = trunk_bend(origin, v_rnd, TIME);
+		float h = max(world.y - origin.y, 0.0) / (tree_height * grown);
+		world.xz += bend * h * h;
+		// 往镜头方向挪一点，不会被自己脚下的坡挡住
+		VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
+		NORMAL = vec3(0.0, 0.0, 1.0);
+		v_which = vec3(INSTANCE_CUSTOM.x, shown, INSTANCE_CUSTOM.y);
+		v_turn = vec4(turn[0].x, turn[0].z, turn[2].x, turn[2].z);
+		v_real = 1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist);
+	}
+}
+
+void fragment() {
+	vec3 at0 = vec3((v_cell.xy + v_q01.xy) / FRAMES, v_which.x);
+	vec3 at1 = vec3((v_cell.xy + v_cell.zw + v_q01.zw) / FRAMES, v_which.x);
+	vec3 at2 = vec3((v_cell.xy + 1.0 + v_q2) / FRAMES, v_which.x);
+	vec3 w = v_weights * vec3(inside(v_q01.xy), inside(v_q01.zw), inside(v_q2));
+	vec4 s = texture(shot_map, at0) * w.x + texture(shot_map, at1) * w.y + texture(shot_map, at2) * w.z;
+	if (s.a < 0.22 || (v_which.y < 0.999 && dither(FRAGCOORD.xy + 31.0) >= v_which.y)) {
+		discard;
+	}
+	vec2 q = texture(shot_normal, at0).rg * w.x + texture(shot_normal, at1).rg * w.y + texture(shot_normal, at2).rg * w.z;
+	ALPHA = s.a;
+	ALPHA_SCISSOR_THRESHOLD = 0.2;
+	ALPHA_ANTIALIASING_EDGE = 0.22;
+	ALPHA_TEXTURE_COORDINATE = vec2(0.0);
+	s.rgb /= s.a;
+	q = (q / s.a * 2.0 - 1.0) * 1.8;
+	float qq = dot(q, q);
+	vec3 n = vec3(2.0 * q.x, 1.0 - qq, 2.0 * q.y) / (1.0 + qq);       // 球极投影：两个通道就能存下朝下的面，插值也平滑
+	n = normalize(vec3(n.x * v_turn.x + n.z * v_turn.z, n.y, n.x * v_turn.y + n.z * v_turn.w));
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	float leafy = sat(s.g);
+	float ao = sat(s.b);
+#ifdef LOOK_TOON
+	float tone = floor(sat(s.r * 0.35 + 0.25 + sat(n.y * 0.5 + 0.5) * 0.5) * 4.0 + 0.5) / 4.0;
+	vec3 c = leaf_color(tone, v_rnd, mix(ao, 0.8, 0.6), 0.5, OUTPUT_IS_SRGB) * 1.25;
+#elif defined(LOOK_LOW_POLY)
+	vec3 c = leaf_color(0.35 + 0.3 * sat(n.y), v_rnd, ao, 0.5, OUTPUT_IS_SRGB) * 1.15;
+#else
+	vec3 c = leaf_color(s.r, v_rnd, ao, 0.5, OUTPUT_IS_SRGB) * 0.91;
+#endif
+	c = mix(mix(to_linear(bark_dark, OUTPUT_IS_SRGB), to_linear(bark_light, OUTPUT_IS_SRGB), s.r) * mix(0.85, 1.12, v_rnd.g) * brightness, c, leafy);
+	c *= mix(vec3(1.0), vec3(0.64, 0.68, 0.60), wetness);
+	float snow = snow_on(n, ao, sat(s.r * 0.7 + 0.15));
+	ALBEDO = from_linear(mix(c, snow_color(OUTPUT_IS_SRGB), snow), OUTPUT_IS_SRGB);
+	v_light = vec4(ao, v_real, leafy, snow);
+	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * mix(vec3(1.0), c * 4.0, sat(autumn)) * (translucency * mix(0.25, 1.0, ao) * 0.8 * leafy * (1.0 - snow));
+	ROUGHNESS = mix(mix(0.7, 0.4, wetness), 0.9, snow);
+	SPECULAR = mix(0.14, 0.5, wetness) * ao;
+	AO = mix(0.30, 1.0, ao) * 0.9;
+	AO_LIGHT_AFFECT = 0.0;
+}
+
+#include "tree_leaf_light.gdshaderinc"

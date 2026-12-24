@@ -1,0 +1,71 @@
+// 树皮：法线和沟壑来自一张可平铺贴图；白桦的横纹由噪声算出
+shader_type spatial;
+render_mode skip_vertex_transform, cull_back;
+#include "tree_common.gdshaderinc"
+
+uniform sampler2D bark_map : filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;   // RG 法线 B 沟壑 A 色调
+uniform float birch = 0.0;
+uniform int look = 0;          // 0 写实 1 卡通 2 低多边形
+uniform vec3 shadow_tint : source_color = vec3(0.42, 0.50, 0.66);
+
+varying vec4 v_rnd;
+varying vec4 v_data;           // 遮蔽，粗细，近处细节，真实阴影比重
+varying vec3 v_along;
+
+void vertex() {
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	vec3 cam = MAIN_CAM_INV_VIEW_MATRIX[3].xyz;
+	float dist = distance(cam, origin + MODEL_MATRIX[1].xyz * tree_height * 0.5);
+	v_rnd = tree_random(origin);
+	float thin = IN_SHADOW_PASS ? 1.0 : 1.0 - smoothstep(lod_distance.x * 0.6, lod_distance.x * 0.97, dist) * step(0.5, CUSTOM0.w);
+	vec3 local = CUSTOM0.xyz + (VERTEX - CUSTOM0.xyz) * thin;
+	vec3 world = (MODEL_MATRIX * vec4(local, 1.0)).xyz;
+	vec2 bend = trunk_bend(origin, v_rnd, TIME);
+	float h = max(CUSTOM0.y, 0.0) / tree_height;
+	world += vec3(bend.x, -dot(bend, bend) * 0.5 / tree_height, bend.y) * h * h;
+	world += limb_sway(COLOR.r, COLOR.g / 0.6, bend, TIME);
+	v_data = vec4(COLOR.b, COLOR.a, 1.0 - smoothstep(12.0, 26.0, dist), 1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist));
+	NORMAL = normalize(mat3(VIEW_MATRIX) * mat3(MODEL_MATRIX) * NORMAL);
+	VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
+}
+
+void fragment() {
+	vec4 tex = texture(bark_map, UV);
+	float tone = sat(tex.b * 0.75 + (tex.a - 0.5) * 0.7 + 0.10);
+	vec3 n = normalize(NORMAL);
+	if (birch > 0.5) {
+		float marks = texture(noise_map, UV * vec2(0.22, 1.9)).g * 0.6 + texture(noise_map, UV * vec2(0.5, 3.7) + 0.3).a * 0.4;
+		float scar = smoothstep(0.66, 0.74, marks) + smoothstep(0.35, 0.05, v_data.y) * 0.7;
+		tone = mix(0.92 + (tex.a - 0.5) * 0.25, 0.04, sat(scar));
+	}
+	if (look == 0 && v_data.z > 0.0) {
+		// 用屏幕导数求切线，网格里不用存
+		vec3 dx = dFdx(VERTEX);
+		vec3 dy = dFdy(VERTEX);
+		vec2 ux = dFdx(UV);
+		vec2 uy = dFdy(UV);
+		vec3 px = cross(dy, n);
+		vec3 py = cross(n, dx);
+		vec3 t = px * ux.x + py * uy.x;
+		vec3 b = px * ux.y + py * uy.y;
+		float m = inversesqrt(max(max(dot(t, t), dot(b, b)), 1e-12));
+		n = normalize(n + (t * (tex.r * 2.0 - 1.0) - b * (tex.g * 2.0 - 1.0)) * m * v_data.z * (birch > 0.5 ? 0.25 : 1.0));
+	} else if (look == 2) {
+		n = normalize(cross(dFdy(VERTEX), dFdx(VERTEX)));
+		tone = 0.55;
+	}
+	if (look == 1 && birch < 0.5) {
+		tone = 0.45 + 0.35 * step(0.45, tex.b);
+	}
+	NORMAL = n;
+	vec3 n_world = (INV_VIEW_MATRIX * vec4(n, 0.0)).xyz;
+	vec3 c = to_linear(bark_color(0.0), OUTPUT_IS_SRGB);
+	c = mix(c, to_linear(bark_color(1.0), OUTPUT_IS_SRGB), tone) * mix(0.85, 1.12, v_rnd.g) * brightness;
+	c *= mix(1.0, 0.55, wetness);
+	float snow = snow_on(n_world, v_data.x, tex.a);
+	ALBEDO = from_linear(mix(c, snow_color(OUTPUT_IS_SRGB), snow), OUTPUT_IS_SRGB);
+	ROUGHNESS = mix(mix(0.92, 0.45, wetness), 0.9, snow);
+	SPECULAR = 0.3;
+	AO = sat(v_data.x) * mix(0.55, 1.0, sat(tex.b * 1.6));
+	AO_LIGHT_AFFECT = mix(0.55, 0.15, v_data.w);
+}
