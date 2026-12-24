@@ -91,12 +91,13 @@ void fragment() {
 	vec3 at2 = vec3((v_cell.xy + 1.0 + v_q2) / FRAMES, v_which.x);
 	vec3 w = v_weights * vec3(inside(v_q01.xy), inside(v_q01.zw), inside(v_q2));
 	vec4 s = texture(shot_map, at0) * w.x + texture(shot_map, at1) * w.y + texture(shot_map, at2) * w.z;
-	if (s.a < 0.22 || (v_which.y < 0.999 && dither(FRAGCOORD.xy + 31.0) >= v_which.y)) {
+	// 一小片一小片地长出来，斑块大小接近叶簇
+	if (s.a < 0.26 || (v_which.y < 0.999 && textureLod(noise_map, v_q01.xy * 1.7 + v_rnd.xy, 0.0).g * 0.8 + 0.1 >= v_which.y)) {
 		discard;
 	}
 	vec2 q = texture(shot_normal, at0).rg * w.x + texture(shot_normal, at1).rg * w.y + texture(shot_normal, at2).rg * w.z;
 	ALPHA = s.a;
-	ALPHA_SCISSOR_THRESHOLD = 0.2;
+	ALPHA_SCISSOR_THRESHOLD = 0.28;
 	ALPHA_ANTIALIASING_EDGE = 0.22;
 	ALPHA_TEXTURE_COORDINATE = vec2(0.0);
 	s.rgb /= s.a;
@@ -117,7 +118,7 @@ void fragment() {
 #endif
 	c = mix(mix(to_linear(bark_dark, OUTPUT_IS_SRGB), to_linear(bark_light, OUTPUT_IS_SRGB), s.r) * mix(0.85, 1.12, v_rnd.g) * brightness, c, leafy);
 	c *= mix(vec3(1.0), vec3(0.64, 0.68, 0.60), wetness);
-	float snow = snow_on(n, ao, sat(s.r * 0.7 + 0.15));
+	float snow = snow_on(n - vec3(0.0, 0.40 * (1.0 - leafy), 0.0), ao, sat(s.r * 0.7 + 0.15));
 	ALBEDO = from_linear(mix(c, snow_color(OUTPUT_IS_SRGB), snow), OUTPUT_IS_SRGB);
 	v_light = vec4(ao, v_real, leafy, snow);
 	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * mix(vec3(1.0), c * 4.0, sat(autumn)) * (translucency * mix(0.25, 1.0, ao) * 0.8 * leafy * (1.0 - snow));

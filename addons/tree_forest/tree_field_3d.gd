@@ -26,7 +26,7 @@ const Baker := preload("tree_impostor_baker.gd")
 ## LOD 距离按这个垂直视角标定，其它视角自动换算
 const REFERENCE_FOV := 60.0
 const TIERS: Array[Dictionary] = [
-	{lod = [9.0, 20.0, 38.0], shadow = 16.0, far = 400.0, frame = 96},
+	{lod = [9.0, 20.0, 42.0], shadow = 16.0, far = 400.0, frame = 128},
 	{lod = [14.0, 32.0, 60.0], shadow = 28.0, far = 800.0, frame = 128},
 	{lod = [22.0, 48.0, 90.0], shadow = 42.0, far = 1400.0, frame = 160},
 ]

@@ -92,16 +92,11 @@ vec3 leaf_color(float tone, vec4 rnd, float ao, float cluster, bool is_srgb) {
 
 // 朝上、露在外面的地方先积雪
 float snow_on(vec3 n_world, float ao, float grain) {
-	return snow_cover > 0.0 ? smoothstep(0.0, 0.22, snow_cover * 1.25 - (1.0 - grain) * 0.7 * (1.0 - 0.6 * snow_cover)) * smoothstep(-0.05, 0.50, n_world.y + (grain - 0.5) * 0.6) * smoothstep(0.30, 0.62, ao) : 0.0;
+	return snow_cover > 0.0 ? smoothstep(0.0, 0.40, snow_cover * 1.25 - (1.0 - grain) * 0.7 * (1.0 - 0.6 * snow_cover)) * smoothstep(-0.40, 0.70, n_world.y + (grain - 0.5) * 1.1) * smoothstep(0.15, 0.70, ao) : 0.0;
 }
 
 vec3 snow_color(bool is_srgb) {
 	return vec3(0.80, 0.85, 0.93);
-}
-
-// 抖动图案：远近两级网格交叉淡化
-float dither(vec2 px) {
-	return fract(52.9829189 * fract(dot(floor(px), vec2(0.06711056, 0.00583715))));
 }
 
 // 没有真实阴影的地方，树冠自己挡住多少光

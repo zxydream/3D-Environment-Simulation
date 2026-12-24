@@ -29,11 +29,11 @@ func run():
 	say("%s, trees ready %d ms %s" % [RenderingServer.get_video_adapter_name(), Time.get_ticks_msec() - t0, s.forest.get_statistics()])
 	RenderingServer.viewport_set_measure_render_time(root.get_viewport_rid(), true)
 	root.content_scale_factor = 1.0; s.get_node("HUD").visible = false; s.field.adaptive = false; s.sky.day_length = 0; s.sky.auto_change = 0; s.sky.time_of_day = 16.0
-	root.scaling_3d_scale = 1.0
+	root.scaling_3d_scale = 1080.0 / root.size.y      # 屏幕放不下 1080p 窗口时，用渲染倍率补足
 	s.camera.set_script(null)
 	var place := func(fx, fz, tx, tz, h, th):
 		s.camera.look_at_from_position(Vector3(fx, s.landscape.height_at(fx, fz) + h, fz), Vector3(tx, s.landscape.height_at(tx, tz) + th, tz))
-	say("viewport %s render %s" % [root.size, root.get_texture().get_size()])
+	say("viewport %s 3D scale %.2f, method %s" % [root.size, root.scaling_3d_scale, RenderingServer.get_current_rendering_method()])
 	var views := {meadow = [-2, 14, 4, -40, 2.5, 3], woods = [70, 50, 95, 80, 1.8, 3], high = [0, 60, 40, -120, 28, 0]}
 	for q in 3:
 		s.set_quality(q); await s.forest.rebuilt; await create_timer(0.5).timeout

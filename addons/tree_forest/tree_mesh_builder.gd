@@ -166,7 +166,7 @@ func _grow() -> void:
 		trunk.radii.append(_trunk_radius_at(h) * flare * lerpf(1.0, 0.30, smoothstep(0.62, 1.0, f)))
 		lean = lean * 0.75 + Vector2.from_angle(_rng.randf() * TAU) * _s.gnarl * 0.035
 		drift += lean * tall / steps
-	trunk.points[0].y = -0.35            # 埋进土里一点，斜坡上不会悬空
+	trunk.points[0].y = -0.35 - _s.trunk_radius * 1.4      # 树干越粗埋得越深，陡坡上下坡那一侧也不会悬空
 	_limbs.append(trunk)
 	_center = _trunk_at((_low + _high) * 0.5)
 	_center.y = lerpf(_low, _high, 0.42 if not cone else 0.3)
@@ -196,7 +196,8 @@ func _grow() -> void:
 		b.sway = Vector2(0.0, 0.35 + 0.65 * minf(length / 3.0, 1.0))
 		b.order = float(i) / _s.branches
 		var bend := from + (dir * out * 0.55 + Vector3.UP * (tip.y - from.y) * (0.22 if _s.branch_rise > 0.0 else 0.75))
-		var r := minf(_trunk_radius_at(from_h) * 0.62, 0.035 + length * 0.026)
+		# 针叶树的枝条又细又密
+		var r := minf(_trunk_radius_at(from_h) * 0.40, 0.012 + length * 0.012) if cone else minf(_trunk_radius_at(from_h) * 0.62, 0.035 + length * 0.026)
 		for k in 6:
 			var f := k / 5.0
 			var p := from.lerp(bend, f).lerp(bend.lerp(tip, f), f)
@@ -229,7 +230,7 @@ func _grow() -> void:
 			for j in 3:
 				var f := j * 0.5
 				w.points.append(base + heading * reach * f + Vector3.UP * (reach * 0.12 * f * f * signf(_s.branch_rise)))
-				w.radii.append(r2 * lerpf(1.0, 0.3, f))
+				w.radii.append(r2 * lerpf(1.0, 0.12, f))
 			_limbs.append(w)
 
 
@@ -475,5 +476,5 @@ func _tube(out: Part, limb: Limb, sides: int, skip: int, fades: bool) -> void:
 		for s in sides:
 			var q := first + k * (sides + 1) + s
 			var w := q + sides + 1
-			for id: int in [q, q + 1, w, q + 1, w + 1, w]:
+			for id: int in [q, w, q + 1, q + 1, w, w + 1]:
 				out.i.append(id)

@@ -7,7 +7,7 @@ uniform vec3 shadow_tint : source_color = vec3(0.42, 0.50, 0.66);
 varying vec4 v_light;     // 只在 fragment 里写，见 tree_leaf_light
 varying vec2 v_base;      // 树冠遮蔽，真实阴影的比重
 varying vec4 v_rnd;
-varying vec4 v_misc;      // 叶簇随机色调，淡出，阵风亮度，细节强度
+varying vec4 v_misc;      // 叶簇随机色调，阵风亮度，细节强度，是否在画阴影
 varying vec3 v_side;      // 叶簇横向（视图空间），给每片叶子单独的朝向
 
 void vertex() {
@@ -30,6 +30,11 @@ void vertex() {
 #ifdef LOOK_LOW_POLY
 	grow = smoothstep(0.0, 1.0, leaf_amount);
 #endif
+	if (!IN_SHADOW_PASS) {
+		// 交给远景面片：叶簇一簇一簇地收起，看不到规则的网点
+		float gone = smoothstep(mix(lod_distance.z, lod_distance.w, 0.45), lod_distance.w, dist);
+		grow *= sat(((1.0 - gone) * 1.3 - COLOR.a) / 0.3);
+	}
 	if (grow < 0.01) {
 		VERTEX = vec3(0.0, 0.0, 8.0);      // 收起的叶簇退化成一个点
 	} else {
@@ -64,13 +69,13 @@ void vertex() {
 		v_side = normalize(mat3(VIEW_MATRIX) * cross(n, arm + vec3(1e-4, 0.0, 0.0)));
 		VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
 		NORMAL = mat3(VIEW_MATRIX) * n;
-		v_misc.z = force;
+		v_misc.y = force;
 	}
 	float real = 1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist);
 	v_base = vec2(COLOR.b, real);
 	v_misc.x = COLOR.a;
-	v_misc.y = IN_SHADOW_PASS ? 1.0 : 1.0 - smoothstep(mix(lod_distance.z, lod_distance.w, 0.5), lod_distance.w, dist);
-	v_misc.w = 1.0 - smoothstep(lod_distance.x * 0.6, lod_distance.y, dist);
+	v_misc.z = 1.0 - smoothstep(lod_distance.x * 0.6, lod_distance.y, dist);
+	v_misc.w = IN_SHADOW_PASS ? 1.0 : 0.0;
 }
 
 void fragment() {
@@ -79,25 +84,23 @@ void fragment() {
 	vec4 tex = vec4(0.5, 0.5, 1.0, 1.0);
 #else
 	vec4 tex = texture(leaf_map, UV);
-	if (v_misc.y < 0.999 && dither(FRAGCOORD.xy) >= v_misc.y) {
-		discard;
-	}
 	// 几乎侧对镜头的叶簇会被拉成一条条，让它淡出
 	vec3 flat_n = cross(dFdx(VERTEX), dFdy(VERTEX));
-	float facing = abs(dot(flat_n, VIEW)) * inversesqrt(max(dot(flat_n, flat_n), 1e-20));
+	float facing = abs(dot(flat_n, v_misc.w > 0.5 ? vec3(0.0, 0.0, 1.0) : VIEW)) * inversesqrt(max(dot(flat_n, flat_n), 1e-20));
 	// 只有一次剔除测试，边缘交给 MSAA 平滑
 	ALPHA = tex.a * smoothstep(0.04, 0.26, facing);
 	ALPHA_SCISSOR_THRESHOLD = 0.36;
 	ALPHA_ANTIALIASING_EDGE = 0.14;
 	ALPHA_TEXTURE_COORDINATE = vec2(0.0);
 #endif
-	vec3 n = normalize(NORMAL);
+	// 引擎会把背面的法线翻过来；叶簇的法线代表整团树冠的朝向，不分正反面
+	vec3 n = normalize(FRONT_FACING ? NORMAL : -NORMAL);
 #if !defined(LOOK_TOON) && !defined(LOOK_LOW_POLY)
-	n = normalize(n + v_side * ((tex.g - 0.5) * 1.1 * mix(0.35, 1.0, v_misc.w)));
+	n = normalize(n + v_side * ((tex.g - 0.5) * 1.1 * mix(0.35, 1.0, v_misc.z)));
 #endif
 	NORMAL = n;
 	vec3 n_world = (INV_VIEW_MATRIX * vec4(n, 0.0)).xyz;
-	float occ = mix(0.80, tex.b, mix(0.45, 1.0, v_misc.w));
+	float occ = mix(0.80, tex.b, mix(0.45, 1.0, v_misc.z));
 #ifdef LOOK_TOON
 	float tone = floor(sat(tex.r * 0.35 + 0.25 + sat(n_world.y * 0.5 + 0.5) * 0.5) * 4.0 + 0.5) / 4.0;
 	vec3 c = leaf_color(tone, v_rnd, mix(ao, 0.8, 0.6), 0.5, OUTPUT_IS_SRGB) * 1.25;
@@ -105,10 +108,10 @@ void fragment() {
 	vec3 c = leaf_color(0.35 + 0.3 * sat(n_world.y), v_rnd, ao, v_misc.x, OUTPUT_IS_SRGB) * 1.15;
 #else
 	vec3 c = leaf_color(tex.r, v_rnd, ao, v_misc.x, OUTPUT_IS_SRGB) * mix(0.55, 1.0, occ);
-	c *= 1.0 + 0.10 * v_misc.z;
+	c *= 1.0 + 0.10 * v_misc.y;
 #endif
 	c *= mix(vec3(1.0), vec3(0.66, 0.72, 0.62), wetness);
-	float snow = snow_on(n_world, ao, sat(v_misc.x * 0.5 + tex.r * 0.6 + tex.b * 0.2 - 0.15));
+	float snow = snow_on(n_world, ao, sat(v_misc.x * 0.20 + tex.r * 0.75 + tex.b * 0.25 - 0.10));
 	ALBEDO = from_linear(mix(c, snow_color(OUTPUT_IS_SRGB), snow), OUTPUT_IS_SRGB);
 	v_light = vec4(ao, v_base.y, 1.0, snow);
 	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * mix(vec3(1.0), c * 4.0, sat(autumn)) * (translucency * mix(0.25, 1.0, ao) * occ * (1.0 - snow));

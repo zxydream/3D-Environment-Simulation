@@ -62,7 +62,7 @@ void fragment() {
 	vec3 c = to_linear(bark_color(0.0), OUTPUT_IS_SRGB);
 	c = mix(c, to_linear(bark_color(1.0), OUTPUT_IS_SRGB), tone) * mix(0.85, 1.12, v_rnd.g) * brightness;
 	c *= mix(1.0, 0.55, wetness);
-	float snow = snow_on(n_world, v_data.x, tex.a);
+	float snow = snow_on(n_world - vec3(0.0, 0.40, 0.0), v_data.x, tex.a);
 	ALBEDO = from_linear(mix(c, snow_color(OUTPUT_IS_SRGB), snow), OUTPUT_IS_SRGB);
 	ROUGHNESS = mix(mix(0.92, 0.45, wetness), 0.9, snow);
 	SPECULAR = 0.3;
