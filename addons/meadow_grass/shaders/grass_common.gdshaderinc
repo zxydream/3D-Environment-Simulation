@@ -38,6 +38,26 @@ vec2 interaction_uv(vec2 world_xz, vec4 window) {
 	return (world_xz - window.xy) * window.zw + 0.5;
 }
 
+// 雨点落在水洼里的涟漪，返回水面坡度。每个小格子每个周期落一滴，三层错开叠加
+vec2 rain_rings(vec2 p, float time, float amount) {
+	vec2 slope = vec2(0.0);
+	for (int i = 0; i < 3; i++) {
+		float k = float(i);
+		vec2 q = p * (5.5 + k * 1.9) + vec2(3.7, 9.1) * k;
+		vec2 id = floor(q);
+		vec3 h = fract(sin(vec3(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)), dot(id, vec2(419.2, 371.9))) + k) * 43758.5453);
+		float beat = time * (1.1 + 0.8 * h.x) + h.y * 9.0;
+		float n = floor(beat);
+		float age = beat - n;
+		vec3 g = fract(h.yzx * 57.3 + n * vec3(0.317, 0.713, 0.529));      // 每个周期换一个位置
+		vec2 d = q - id - 0.32 - 0.36 * g.xy;
+		float l = length(d);
+		float front = l - age * 0.31;
+		slope += d / max(l, 1e-3) * (sin(front * 58.0) * exp(-front * front * 380.0) * (1.0 - age) * (1.0 - age) * step(g.z, amount));
+	}
+	return slope;
+}
+
 // ---- 风格化配色（草叶和地面共用同一套函数，草根才能无缝融进地面）----
 
 // 色调 0..1：大块色斑 + 沿草叶的渐变

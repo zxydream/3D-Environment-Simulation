@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="WeatherPreset" format=3]
+
+[ext_resource type="Script" path="res://addons/sky_weather/weather_preset.gd" id="1_rbuab"]
+
+[resource]
+script = ExtResource("1_rbuab")
+cover = 0.94
+patchiness = 0.55
+tower = 0.78
+wisps = 0.7
+thickness = 44.0
+slab = Vector2(0.65, 4.2)
+cirrus = 0.0
+haze = 3.5
+fog = 3.5
+sunlight = 0.02
+brightness = 2.2
+rain = 1.0
+lightning = 9.0
+wind = 13.0
+gust = 0.9

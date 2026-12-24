@@ -54,6 +54,11 @@ uniform float wind_turbulence = 0.6;
 uniform float wind_scale = 0.06;
 uniform float wind_travel = 0.0;
 
+group_uniforms weather;                          // 由天气插件写入，见 GrassField3D._on_weather
+uniform float wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float rain : hint_range(0.0, 1.0) = 0.0;
+uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
+
 group_uniforms field;
 uniform mat4 world_to_field;
 uniform vec2 field_size = vec2(10.0);
@@ -104,6 +109,7 @@ varying vec4 v_a;      // 沿叶 t，跨叶 -1..1，冠层深度，法线朝上�
 varying vec4 v_b;      // 单株色调 rgb，枯黄程度
 varying vec4 v_c;      // 叶宽方向（视图空间），类型标记
 varying float v_shade; // 远处代替投影的解析遮挡
+varying float v_snow;  // 草叶上的积雪
 
 // 随距离保留的草叶比例（不含用户设置的密度）
 float density_at(float d) {
@@ -119,6 +125,7 @@ void vertex() {
 	v_b = vec4(0.0);
 	v_c = vec4(0.0);
 	v_shade = 1.0;
+	v_snow = 0.0;
 #ifdef STYLIZED
 	v_s = vec4(0.0);
 #endif
@@ -181,6 +188,9 @@ void vertex() {
 		} else if (type == 3) {
 			h = blade_height * (0.22 + 0.22 * r1.x) * grow;
 		}
+		// 积雪从零星几处开始，逐渐连成一片；草被压低
+		float snowy = sat(snow_cover * 1.7 - (1.0 - patch_mix) * 0.7);
+		h *= 1.0 - 0.34 * snowy * (0.5 + 0.5 * r1.y);
 		float h_rel = h / max(blade_height, 1e-3);
 
 		// ---- 压草状态 ----
@@ -221,6 +231,16 @@ void vertex() {
 		// ---- 扰动后的抖动 ----
 		float shake = touch.b * (1.0 - 0.7 * press);
 		blow += (press_dir * 0.55 + face * 0.45) * shake * 0.42 * sin(TIME * (11.0 + 6.0 * r2.x) + phase);
+
+		// ---- 雨点打在草叶上：猛地一沉，再弹几下；湿透的草更沉 ----
+		if (rain > 0.0) {
+			float beat = TIME * (0.9 + 1.5 * r1.x) + r2.y * 17.0;
+			float since = fract(beat);
+			float hit = step(fract(sin(floor(beat) * 12.9898 + r1.z * 78.233) * 43758.5453), rain * 0.8);
+			lean += face * (hit * exp(-since * 7.0) * sin(since * 26.0) * 0.34 * (1.0 - press));
+		}
+		curve *= 1.0 + 0.30 * wetness + 0.45 * snowy;
+		lean += face * (0.10 * wetness + 0.30 * snowy) * stiff;
 
 #ifdef STYLIZED
 		curve = curve * (1.0 - press) + blow * mix(0.95, 0.12, stiffness);
@@ -347,6 +367,7 @@ void vertex() {
 		float depth = sat(1.0 - dot(world - root, field_up) / max(canopy, 0.01));
 
 		v_shade = mix(self_shadow, 1.0, shadow_near);
+		v_snow = snowy * smoothstep(0.10, 0.62, t + (r2.x - 0.5) * 0.5 + snowy * 0.12) * (1.0 - press * 0.8);
 		// 远处只看得到草冠，不再呈现草根的暗色，避免形成一条深色带
 		float far = smoothstep(10.0, 42.0, seen);
 		v_a.x = mix(t, 0.42 + 0.58 * t, far);
@@ -385,10 +406,12 @@ void fragment() {
 		c = stylized_ramp(band_tone(v, color_steps, fwidth(v)), to_linear(color_root, OUTPUT_IS_SRGB), to_linear(color_mid, OUTPUT_IS_SRGB), to_linear(color_tip, OUTPUT_IS_SRGB)) * v_b.rgb;
 		c = mix(c, to_linear(sheen_color, OUTPUT_IS_SRGB), sat(v_s.y * sheen));
 	}
-	ALBEDO = from_linear(c * brightness, OUTPUT_IS_SRGB);
+	c *= brightness * mix(1.0, 0.78, wetness);
+	float snow = sat(v_snow);
+	ALBEDO = from_linear(mix(c, vec3(0.82, 0.88, 0.97), snow), OUTPUT_IS_SRGB);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
-	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * translucency * smoothstep(0.1, 1.0, t);
+	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * translucency * smoothstep(0.1, 1.0, t) * (1.0 - snow);
 	if (glow + glow_touch > 0.0) {
 		float body = v_c.w > 0.5 ? step(0.99, t) : t * t * t;
 		vec3 e = to_linear(glow_color, OUTPUT_IS_SRGB) * (glow * body * (0.25 + v_s.w) + glow_touch * v_s.z * sqrt(v_s.z) * (0.12 + 0.88 * t));
@@ -441,10 +464,13 @@ void fragment() {
 		float veins = sin(across * 17.0) * 0.5 + 0.5;
 		c *= 1.0 + near_detail * (rib * 0.24 - veins * 0.10);
 	}
-	ALBEDO = from_linear(c * brightness, OUTPUT_IS_SRGB);
-	ROUGHNESS = mix(roughness, 0.85, sat(depth + v_b.w * 0.5));
-	SPECULAR = specular;
-	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * translucency * (1.0 - 0.55 * sat(v_b.w)) * mix(1.0, 0.4, depth);
+	// 湿草颜色更深、更亮滑；雪盖住叶面后不再透光
+	float snow = sat(v_snow);
+	c *= brightness * mix(vec3(1.0), vec3(0.70, 0.76, 0.66), wetness);
+	ALBEDO = from_linear(mix(c, vec3(0.80, 0.85, 0.93), snow), OUTPUT_IS_SRGB);
+	ROUGHNESS = mix(mix(mix(roughness, 0.26, wetness), 0.85, sat(depth + v_b.w * 0.5)), 0.9, snow);
+	SPECULAR = mix(specular, 0.55, wetness * (1.0 - snow));
+	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * translucency * (1.0 - 0.55 * sat(v_b.w)) * mix(1.0, 0.4, depth) * (1.0 - snow);
 	AO = mix(1.0, 0.22, depth * sqrt(depth) * canopy_ao);
 	AO_LIGHT_AFFECT = 0.0;
 }
@@ -473,7 +499,7 @@ void light() {
 	float d = max(ndh * ndh * (a2 - 1.0) + 1.0, 1e-4);
 	float ggx = a2 / (PI * d * d);
 	float fresnel = 0.04 + 0.96 * pow(sat(1.0 - dot(VIEW, half_v)), 5.0);
-	SPECULAR_LIGHT += ggx * fresnel * 0.25 * sat(ndl * 1.4 + 0.1) * light_in * LIGHT_COLOR * SPECULAR_AMOUNT * specular * 2.0;
+	SPECULAR_LIGHT += ggx * fresnel * 0.25 * sat(ndl * 1.4 + 0.1) * light_in * LIGHT_COLOR * SPECULAR_AMOUNT * specular * (2.0 + 3.0 * wetness);
 }
 
 #endif

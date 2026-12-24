@@ -1,0 +1,19 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://addons/meadow_grass/shaders/grass_ground.gdshader" id="1_14b37"]
+[ext_resource type="Texture2D" path="res://addons/river_water/textures/river_bed.jpg" id="2_5wosd"]
+[ext_resource type="Texture2D" path="res://demo/river/pebble_normal.png" id="3_q44m4"]
+[ext_resource type="Texture2D" path="res://addons/meadow_grass/textures/grass_noise.png" id="4_8t8ve"]
+[ext_resource type="Texture2D" path="res://addons/meadow_grass/textures/soil_albedo.jpg" id="5_exxvn"]
+[ext_resource type="Texture2D" path="res://addons/meadow_grass/textures/soil_normal.png" id="6_enxxb"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_14b37")
+shader_parameter/soil_albedo = ExtResource("5_exxvn")
+shader_parameter/soil_normal = ExtResource("6_enxxb")
+shader_parameter/noise_map = ExtResource("4_8t8ve")
+shader_parameter/layer_amount = 1.0
+shader_parameter/layer_albedo = ExtResource("2_5wosd")
+shader_parameter/layer_normal = ExtResource("3_q44m4")
+shader_parameter/layer_tint = Color(0.9, 0.88, 0.85, 1)

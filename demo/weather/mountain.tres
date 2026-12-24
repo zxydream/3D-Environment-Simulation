@@ -1,0 +1,9 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://demo/weather/mountain.gdshader" id="1_iepbf"]
+[ext_resource type="Texture2D" path="res://addons/meadow_grass/textures/grass_noise.png" id="2_laoxt"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_iepbf")
+shader_parameter/noise_map = ExtResource("2_laoxt")

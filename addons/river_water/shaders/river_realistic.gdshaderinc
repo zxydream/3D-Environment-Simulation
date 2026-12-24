@@ -18,7 +18,7 @@ void fragment() {
 	float pixel = max(length(dFdx(v_river)), length(dFdy(v_river)));     // 一个像素覆盖多少米
 	float far = far_at(VERTEX);
 	vec3 wave = wave_here(v_wave, v_river, map, pixel, far);
-	float depth = map.b + wave.x;
+	float depth = map.b + wave.x + rise;
 	if (depth <= 0.0 || other_layer(map.b)) {
 		discard;
 	}
@@ -35,6 +35,13 @@ void fragment() {
 	float height = ripple_strength * SLOPE * choppy;
 	vec2 slope = r.slope * height + wave.yz + touch.xy;
 	vec2 lens = r.broad * height + wave.yz + touch.xy;
+	float rings = 0.0;
+	if (rain > 0.0) {
+		vec3 drops = rain_rings(v_river, pixel) * (1.0 - far);
+		slope += drops.xy * 0.95;
+		lens += drops.xy * 0.22;
+		rings = drops.z;
+	}
 	vec3 n = normalize(vec3(-slope, 1.0));
 	n = normalize(n + V * max(0.03 - dot(n, V), 0.0));           // 掠射角下背向镜头的波面翻回来
 	float fresnel = 0.02 + 0.98 * pow(sat(1.0 - dot(n, V)), 5.0);
@@ -42,6 +49,7 @@ void fragment() {
 	// 远处的波纹小于一个像素，坡度被平均掉了，用更大的粗糙度补回来，不闪烁也不会变成镜面
 	float texel = pixel * 512.0 / ripple_size;
 	float rough = mix(0.09, 0.32, sat(log2(max(texel, 1.0)) / 6.0) * min(ripple_strength * 1.4, 1.0));
+	rough = mix(rough, 0.40, rain * smoothstep(0.004, 0.03, pixel) * 0.8);
 
 	// ---- 折射光线落在河底的位置
 	vec3 ray = refract(-V, normalize(vec3(-lens * refraction, 1.0)), 0.752);
@@ -53,7 +61,8 @@ void fragment() {
 #endif
 	vec3 absorb;
 	vec3 water = to_linear(water_color, OUTPUT_IS_SRGB);
-	absorb = (1.6 - 1.1 * water / max(max(water.r, water.g), max(water.b, 1e-4))) * (1.15 / clarity);
+	water = mix(water, vec3(0.105, 0.088, 0.052), murk);         // 雨水带进来的泥沙
+	absorb = (1.6 - 1.1 * water / max(max(water.r, water.g), max(water.b, 1e-4))) * ((1.15 + 2.6 * murk) / clarity);
 	vec3 seen = vec3(0.0);       // 已经带光照的颜色（仅高档）
 	vec3 bed = vec3(0.0);
 #if RIVER_LEVEL == 2
@@ -108,7 +117,7 @@ void fragment() {
 	float where = v_river.y + mirror.y * run;
 	float tips = bank_height * (0.72 + 0.16 * sin(where * 5.3) + 0.12 * sin(where * 17.0 + mirror.x * 3.0));
 	float bank = 1.0 - smoothstep(tips * 0.55, tips * 1.1 + 0.02, max(mirror.z, 0.0) * run);
-	vec3 mirrored = to_linear(bank_color, OUTPUT_IS_SRGB) * 0.8;
+	vec3 mirrored = mix(to_linear(bank_color, OUTPUT_IS_SRGB) * 0.8, vec3(0.62, 0.66, 0.72), snow_cover * 0.85);
 	vec3 found = vec3(0.0);      // 屏幕空间倒影（仅高档）
 	float hits = 0.0;
 #if RIVER_LEVEL == 2
@@ -153,8 +162,9 @@ void fragment() {
 	float limit = 1.0 - cover * 1.05;
 	float foam = smoothstep(limit, limit + 0.38, r.foam) * smoothstep(0.0, 0.03, depth);
 	foam *= 0.55 + 0.45 * foam;  // 薄处半透明
+	foam = max(foam, sat(rings * 0.9 - 0.12) * 0.32);            // 雨圈的波峰带一点白
 	vec3 white = to_linear(foam_color, OUTPUT_IS_SRGB) * 0.86;
-	water = mix(water, white * 0.45, sat(cover * 0.35));         // 气泡让水变浑、变亮
+	water = mix(water, white * 0.45, sat(cover * 0.35 + rain * 0.10));         // 气泡让水变浑、变亮
 
 	// ---- 合成
 	float t = dot(through, vec3(0.3, 0.5, 0.2));

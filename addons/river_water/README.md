@@ -109,6 +109,23 @@ func _physics_process(delta):
 - 石头上不想长草，把它加入 `no_grass` 组
 - 想让岸边露出卵石滩：地面材质 `grass_ground.gdshader` 的 `second_layer` 一组参数，按顶点色混合第二层地表。做法见 `demo/river/valley.gd`
 
+## 和天气插件一起用
+
+场景里有 Sky Weather 时不需要任何设置，河会跟着天气变：
+
+- **雨**：雨点在水面激起一圈圈涟漪，溅起水花。下久了水位上涨、流得更急、水变浑，雨停后慢慢恢复。漂浮的物体跟着水位升降
+- **风**：风越大，浪越高，波纹越碎
+- **雪**：岸边的倒影变白。河水不会结冰
+
+`Rain Rise` 是水位最多涨多少，默认 4 厘米。调大时，`Grass Clearance` 也要跟着加大，否则岸边的草会被淹到。
+
+不想跟随就关掉 `React To Weather`。没有天气插件也可以自己控制，没写的项按 0 算：
+
+```gdscript
+river._on_weather({rain = 0.8})                    # 只要雨点涟漪
+river._on_weather({rain = 0.8, puddles = 1.0})     # 再加上涨水、变浑
+```
+
 ## 主要参数
 
 | 参数 | 说明 |
@@ -118,6 +135,7 @@ func _physics_process(delta):
 | LOD Distance | 这个距离以外自动降到低档，见上文"远处自动降档" |
 | Depth | Virtual：最大水深。Terrain：向下探测多深 |
 | Bank Overlap | 河面向岸里多伸出多少。岸坡平缓、水边露出缺口时调大 |
+| React To Weather / Rain Rise | 跟随天气插件；大雨时水位上涨多少，见上文 |
 | Bed Layers / Body Layers | 探测河床、产生互动的物理层 |
 | Ripple Range / Follow | 河很长时，只在镜头或指定目标附近这么长的一段里模拟涟漪 |
 | Look → Clarity | 清澈度：多深就看不清河底 |

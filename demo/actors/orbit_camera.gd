@@ -15,6 +15,12 @@ signal clicked(screen_position: Vector2)
 ## 跟随目标的程度：0 = 始终看着场地中心，1 = 始终看着目标。
 @export_range(0.0, 1.0, 0.01) var follow_amount := 0.55
 @export var focus_height := 0.22
+## 俯仰的下限（弧度）。负数 = 可以仰望天空。
+@export var min_pitch := 0.03
+## 有 height_at(x, z) 函数的地形：镜头不会钻到它下面。
+@export var ground: Node3D
+## 目标在起伏的地形上时，镜头跟着上下移动。
+@export var follow_height := false
 
 var _focus := Vector3.ZERO
 var _yaw_now := 0.0
@@ -56,7 +62,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_moved += event.relative.length()
 		if _moved >= 6.0:
 			yaw -= event.relative.x * 0.0052
-			pitch = clampf(pitch + event.relative.y * 0.0042, 0.03, 1.45)
+			pitch = clampf(pitch + event.relative.y * 0.0042, min_pitch, 1.45)
 			_idle = 0.0
 	elif event is InputEventMagnifyGesture:
 		_zoom(1.0 / event.factor)
@@ -71,7 +77,7 @@ func _zoom(k: float) -> void:
 
 func _wanted_focus() -> Vector3:
 	var p := target.get_global_transform_interpolated().origin if target else Vector3.ZERO
-	return Vector3(clampf(p.x, -follow_range.x, follow_range.x) * follow_amount, focus_height, clampf(p.z, -follow_range.y, follow_range.y) * follow_amount)
+	return Vector3(clampf(p.x, -follow_range.x, follow_range.x) * follow_amount, focus_height + (p.y if follow_height else 0.0), clampf(p.z, -follow_range.y, follow_range.y) * follow_amount)
 
 
 func _process(delta: float) -> void:
@@ -88,5 +94,7 @@ func _process(delta: float) -> void:
 
 func _place() -> void:
 	var dir := Vector3(sin(_yaw_now) * cos(_pitch_now), sin(_pitch_now), cos(_yaw_now) * cos(_pitch_now))
-	global_position = _focus + dir * _dist_now
-	look_at(_focus)
+	var at := _focus + dir * _dist_now
+	if ground:
+		at.y = maxf(at.y, ground.height_at(at.x, at.z) + 0.45)
+	global_transform = Transform3D(Basis.looking_at(-dir), at)

@@ -112,6 +112,12 @@ var style: Style = Style.CLEAR_STREAM: set = _set_style, get = _get_style
 ## 会与水互动的物理层。
 @export_flags_3d_physics var body_layers := 1: set = _set_body_layers
 
+@export_group("天气")
+## 跟随天气插件（SkyWeather3D）：雨点涟漪、涨水、变浑、起浪、岸边积雪。场景里没有天气插件时不起作用。
+@export var react_to_weather := true: set = _set_react_to_weather
+## 下大雨时水位上涨多少。岸边留白（Grass Clearance）最好不小于它，否则岸边的草会被淹到。
+@export_range(0.0, 2.0, 0.005, "suffix:m") var rain_rise := 0.04: set = _set_rain_rise
+
 @export_group("编辑器")
 ## 在编辑器里预览水流。
 @export var preview_in_editor := true
@@ -159,6 +165,13 @@ var _rim := 0.1                      # 低档：水深超过它的地方不透�
 var _shallow := PackedInt32Array()   # 浅水格子数的二维前缀和，用来快速判断一块河面里有没有浅水
 var _measured_from := Transform3D()  # 探测河床时节点的位置
 var _no_bed := false
+
+# 天气
+var _weather := {}
+var _level := 0.0                    # 水位上涨（米）
+var _hurry := 1.0                    # 雨后水流加快的倍率
+var _storm := 1.0                    # 大风、大雨时浪高的倍率
+var _rain_drift := 0.0
 
 # 动画
 var _drift := Vector4.ZERO
@@ -216,7 +229,7 @@ func get_surface_height_at(world_position: Vector3) -> float:
 	var at := locate(world_position)
 	if at == NOWHERE:
 		return -INF
-	return to_global(_sample(_pos, at.y)).y + _wave_at(at)
+	return _top_at(at) + _wave_at(at)
 
 
 ## 该点的水深（米）；岸上或河道外返回 0。
@@ -292,6 +305,8 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_ENTER_WORLD:
 			add_to_group(&"grass_blocker")
+			add_to_group(&"weather_listener")
+			add_to_group(&"water_surface")
 			_get_look()
 			rebuild()
 		NOTIFICATION_EXIT_WORLD, NOTIFICATION_PREDELETE:
@@ -492,14 +507,19 @@ func _map_at(at: Vector2) -> Vector4:
 	if x < 0 or x >= _map_size.x:
 		return Vector4.ZERO
 	var i := (clampi(int(at.y / _length * _map_size.y), 0, _map_size.y - 1) * _map_size.x + x) * 4
-	return Vector4(_data[i], _data[i + 1], _data[i + 2], _data[i + 3])
+	return Vector4(_data[i], _data[i + 1], _data[i + 2] + _level, _data[i + 3])
+
+
+## 平静时的水面高度（世界坐标）。
+func _top_at(at: Vector2) -> float:
+	return to_global(_sample(_pos, at.y)).y + _level
 
 
 func _flow_at(at: Vector2) -> Vector3:
 	var m := _map_at(at)
 	if m.z <= 0.0:
 		return Vector3.ZERO
-	return global_basis * (_sample(_side, at.y) * m.x + _sample(_dir, at.y) * m.y) * flow_speed
+	return global_basis * (_sample(_side, at.y) * m.x + _sample(_dir, at.y) * m.y) * flow_speed * _hurry
 
 
 ## 与着色器里的起伏完全一致，漂浮物才会贴着水面。
@@ -508,7 +528,7 @@ func _wave_at(at: Vector2) -> float:
 	for i in 3:
 		h += sin(at.dot(WAVES[i]) - _phase[i]) * WAVE_SHARE[i]
 	var m := _map_at(at)
-	return h * _get_look().wave_height * smoothstep(0.0, 0.3, m.z) * (1.0 + 2.0 * m.w)
+	return h * _get_look().wave_height * _storm * smoothstep(0.0, 0.3, m.z - _level) * (1.0 + 2.0 * m.w)
 
 
 # ------------------------------------------------------------------ 烘焙：水深、流向、泡沫
@@ -857,26 +877,58 @@ func _apply_look() -> void:
 			l.apply_to(_solid)
 	for id: StringName in [&"bed_tex", &"bed_sharp"]:
 		_set_param(id, l.bed_texture if l.bed_texture else BED)
+	_push_weather()
+
+
+## 天气变化时由天气插件调用，参数见它的说明。没有天气插件也可以自己调用，例如 {rain = 0.8}。
+func _on_weather(weather: Dictionary) -> void:
+	_weather = weather
+	_push_weather()
+
+
+func _push_weather() -> void:
+	if _weather.is_empty():
+		return
+	var on := 1.0 if react_to_weather else 0.0
+	var rain: float = _weather.get("rain", 0.0) * on
+	var flood: float = _weather.get("puddles", 0.0) * on       # 下了一阵才涨起来，雨停后慢慢退
+	var wind: float = maxf(_weather.get("wind_speed", 0.0) - 3.0, 0.0) * on
+	_level = rain_rise * flood
+	_hurry = 1.0 + 0.45 * flood
+	_storm = 1.0 + 0.10 * wind + 0.35 * rain
+	if _material == null:
+		return
+	var l := _get_look()
+	_set_param(&"rain", rain)
+	_set_param(&"rise", _level)
+	_set_param(&"murk", 0.55 * flood)
+	_set_param(&"snow_cover", _weather.get("snow_cover", 0.0) * on)
+	_set_param(&"wave_height", l.wave_height * _storm)
+	_set_param(&"ripple_strength", l.ripple_strength * (1.0 + 0.035 * wind))
 
 
 ## 推进水流动画。各相位都在脚本里累加并取余：流速可以随时渐变，长时间运行也不损失精度。
 func _advance(delta: float) -> void:
 	var l := _get_look()
 	var k := 1.0 / l.ripple_size
-	var travel := (flow_speed * MEAN_FLOW + 0.05) * delta * k
-	var finer := (flow_speed * MEAN_FLOW * 1.12 + 0.09) * delta * k * 2.63
+	var speed := flow_speed * _hurry
+	var travel := (speed * MEAN_FLOW + 0.05) * delta * k
+	var finer := (speed * MEAN_FLOW * 1.12 + 0.09) * delta * k * 2.63
 	_drift.y = fposmod(_drift.y + travel, 1.0)
 	_drift.z = fposmod(_drift.z - 0.61 * finer, 1.0)
 	_drift.w = fposmod(_drift.w + 0.79 * finer, 1.0)
 	# 水流越急循环越短，一个循环里走过的距离有上限，花纹不会被扯成长条
-	var period := 2.6 / maxf(flow_speed / 0.8, 1.0)
+	var period := 2.6 / maxf(speed / 0.8, 1.0)
 	_cycle = fposmod(_cycle + delta / period, 1.0)
 	for i in 3:
-		_phase[i] = fposmod(_phase[i] + (WAVES[i].length() * 0.5 + WAVES[i].y * flow_speed * MEAN_FLOW) * delta, TAU)
+		_phase[i] = fposmod(_phase[i] + (WAVES[i].length() * 0.5 + WAVES[i].y * speed * MEAN_FLOW) * delta, TAU)
+	_rain_drift = fposmod(_rain_drift + speed * MEAN_FLOW * delta, 512.0)
 	_set_param(&"drift", _drift)
 	_set_param(&"cycle", _cycle)
-	_set_param(&"swing", flow_speed * period)
+	_set_param(&"swing", speed * period)
 	_set_param(&"wave_phase", _phase)
+	if not _weather.is_empty():
+		_set_param(&"rain_drift", _rain_drift)
 
 
 func _build_chunks() -> void:
@@ -1124,7 +1176,7 @@ func _update_ripples(delta: float) -> void:
 		_touch_on = true
 		_carry = 0.0
 	# 水流把涟漪整体带向下游；不足一格的部分留在 _carry 里，由采样位置补足
-	_carry += flow_speed * MEAN_FLOW * delta
+	_carry += flow_speed * _hurry * MEAN_FLOW * delta
 	var moved := floori(_carry / cell.y)
 	_carry -= moved * cell.y
 	var origin := _win_center + Vector2(0.0, _carry)
@@ -1172,7 +1224,7 @@ func _collect_bodies(delta: float) -> int:
 			rec.at = NOWHERE
 			continue
 		var tall: float = _tallness(xf.basis, rec.half)
-		var top := to_global(_sample(_pos, at.y)).y
+		var top := _top_at(at)
 		var sunk := clampf((top - ((xf * (rec.center as Vector3)).y - tall)) / (2.0 * tall), 0.0, 1.0)
 		# 刚好横跨水面时扰动最大，沉到水下越深越弱
 		var cut := 4.0 * sunk * (1.0 - sunk) if sunk > 0.5 else minf(sunk * 2.4, 1.0)
@@ -1182,7 +1234,7 @@ func _collect_bodies(delta: float) -> int:
 		var fresh := last == NOWHERE
 		if fresh:
 			last = at
-		var carried := last + Vector2(0.0, flow_speed * MEAN_FLOW * delta)
+		var carried := last + Vector2(0.0, flow_speed * _hurry * MEAN_FLOW * delta)
 		var velocity := (at - carried) / maxf(delta, 1e-4)
 		_u_now[count] = Vector4(at.x, at.y, size, push)
 		_u_was[count] = Vector4(carried.x, carried.y, rec.size if not fresh else size, rec.push if not fresh else 0.0)
@@ -1322,7 +1374,7 @@ func _watch_entry(body: Node3D, rec: Dictionary) -> void:
 	var at := locate(center)
 	var wet := false
 	if at != NOWHERE and _map_at(at).z > 0.0:
-		var top := to_global(_sample(_pos, at.y)).y
+		var top := _top_at(at)
 		wet = center.y - _tallness(body.global_basis, rec.half) < top - 0.01
 		var fall := -_velocity_of(body).y
 		if wet and not rec.wet and fall > 0.6:
@@ -1344,7 +1396,7 @@ func _float_body(body: RigidBody3D, rec: Dictionary) -> void:
 		return
 	var along := (global_basis * _sample(_dir, at.y)).normalized()
 	var flow := _flow_at(at)
-	var top := to_global(_sample(_pos, at.y)).y + _wave_at(at)
+	var top := _top_at(at) + _wave_at(at)
 	var lift := body.get_gravity().length() * body.gravity_scale * body.mass / float(body.get_meta(&"water_density", float_density))
 	var spin := body.angular_velocity
 	var points: PackedVector3Array = rec.points
@@ -1399,6 +1451,16 @@ func _set_lod_distance(v: float) -> void:
 		_request(STEP_MESH)    # 需要生成或去掉远处用的那一套
 	else:
 		_update_lod()
+
+
+func _set_react_to_weather(v: bool) -> void:
+	react_to_weather = v
+	_push_weather()
+
+
+func _set_rain_rise(v: float) -> void:
+	rain_rise = v
+	_push_weather()
 
 
 func _set_style(v: Style) -> void:

@@ -18,6 +18,9 @@ extends Resource
 ## 小尺度湍流与叶尖颤动。
 @export_range(0.0, 2.0, 0.01) var turbulence := 0.6: set = _set_turbulence
 
+## 由天气插件写入，优先于上面的设置；strength < 0 时不起作用。不会保存到资源里。
+var weather := {strength = -1.0}
+
 var travel := 0.0
 var _last_frame := -1
 
@@ -29,7 +32,7 @@ func advance(delta: float) -> void:
 		return
 	_last_frame = frame
 	# 在两层噪声周期的公倍数处回绕：画面无缝，又不会因为数值越来越大而丢失精度
-	travel = fposmod(travel + speed * delta, 20.0 / noise_scale())
+	travel = fposmod(travel + (weather.speed if weather.strength >= 0.0 else speed) * delta, 20.0 / noise_scale())
 
 
 func noise_scale() -> float:
@@ -37,13 +40,14 @@ func noise_scale() -> float:
 
 
 func direction_vector() -> Vector2:
-	return Vector2.from_angle(deg_to_rad(direction))
+	return Vector2.from_angle(deg_to_rad(weather.direction if weather.strength >= 0.0 else direction))
 
 
 func apply_to(material: ShaderMaterial) -> void:
 	material.set_shader_parameter(&"wind_direction", direction_vector())
-	material.set_shader_parameter(&"wind_strength", strength)
-	material.set_shader_parameter(&"wind_gust", gust)
+	var blown: bool = weather.strength >= 0.0
+	material.set_shader_parameter(&"wind_strength", weather.strength if blown else strength)
+	material.set_shader_parameter(&"wind_gust", weather.gust if blown else gust)
 	material.set_shader_parameter(&"wind_turbulence", turbulence)
 	material.set_shader_parameter(&"wind_scale", noise_scale())
 	material.set_shader_parameter(&"wind_travel", travel)

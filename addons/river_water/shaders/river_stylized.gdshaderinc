@@ -14,7 +14,7 @@ void fragment() {
 #ifndef RIVER_LOW_POLY
 	wave = wave_here(wave, v_river, map, aa, far);
 #endif
-	float depth = map.b + wave.x;
+	float depth = map.b + wave.x + rise;
 	if (depth <= 0.0 || other_layer(map.b)) {
 		discard;
 	}
@@ -22,6 +22,8 @@ void fragment() {
 	vec3 deep = to_linear(water_color, OUTPUT_IS_SRGB);
 	vec3 white = to_linear(foam_color, OUTPUT_IS_SRGB);
 	vec4 touch = touch_at(v_river);
+	vec3 drops = rain > 0.0 ? rain_rings(v_river, aa) * (1.0 - far) : vec3(0.0);
+	deep = mix(deep, vec3(dot(deep, vec3(0.3, 0.5, 0.2))) * vec3(1.05, 0.98, 0.80), murk * 0.6);
 
 #ifdef RIVER_LOW_POLY
 	// 每个折面一个颜色、一个法线
@@ -36,6 +38,7 @@ void fragment() {
 	float w = max(fwidth(depth), 0.0006);
 	float foam = max(1.0 - smoothstep(line, line + w, depth), smoothstep(0.62, 0.66, v_face.a * foam_amount * 1.25));
 	foam = max(foam, max(smoothstep(0.45, 0.50, touch.w), smoothstep(0.16, 0.20, touch.z)));    // 涟漪画成干脆的白圈
+	foam = max(foam, smoothstep(0.16, 0.24, drops.z) * 0.8);
 	NORMAL = n;
 	ROUGHNESS = 0.22;
 	SPECULAR = 0.26 * sqrt(max(reflection, 0.0)) * (1.0 - foam);
@@ -43,7 +46,7 @@ void fragment() {
 	float solid = mix(0.78, 0.97, sat(d + fresnel));
 #else
 	Ripple r = flow_ripple(v_river, map.rg, v_vary.x, far);
-	vec2 slope = r.slope * (ripple_strength * 0.42) + wave.yz + touch.xy;
+	vec2 slope = r.slope * (ripple_strength * 0.42) + wave.yz + touch.xy + drops.xy * 0.2;
 	vec3 n = normalize(TANGENT * -slope.x + BINORMAL * -slope.y + NORMAL);
 	n = normalize(n + VIEW * max(0.03 - dot(n, VIEW), 0.0));
 	float fresnel = pow(sat(1.0 - dot(n, VIEW)), 5.0);
@@ -64,7 +67,7 @@ void fragment() {
 	float splash = smoothstep(0.50 - soft, 0.50 + soft, touch.w * 0.75 + (r.foam - 0.5) * 1.3) * smoothstep(0.03, 0.15, touch.w);
 	float thin = abs(shore - 0.30 - sway * 0.8) - 0.035 * smoothstep(0.25, 0.65, r.foam);
 	float outer = (1.0 - smoothstep(0.0, soft, thin)) * smoothstep(0.30, 0.45, r.foam);
-	float ring = smoothstep(0.22 - soft, 0.22 + soft, touch.z) * 0.75;
+	float ring = max(smoothstep(0.22 - soft, 0.22 + soft, touch.z) * 0.75, smoothstep(0.14, 0.24, drops.z) * 0.8);
 	float foam = max(max(solid_edge, splash), max(outer * 0.85, ring));
 	NORMAL = n;
 	ROUGHNESS = 0.14;

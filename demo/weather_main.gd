@@ -1,0 +1,211 @@
+extends Node3D
+## 天气演示：SkyWeather3D 带动草地和河流一起变化。三个插件互不依赖，放进同一个场景就会自动配合。
+
+@export var sky: SkyWeather3D
+@export var river: River3D
+@export var field: GrassField3D
+@export var landscape: Node3D
+@export var ball: RigidBody3D
+@export var camera: Camera3D
+@export var hud: CanvasLayer
+@export var drifters: Array[RigidBody3D] = []
+@export var rocks: Array[Node3D] = []
+
+const PIXEL_BUDGET := 4100000.0
+const DAY_MINUTES := 10.0        # 演示里的一天有多长
+const RANGE := 30.0              # 木头漂出这个范围就送回上游
+const BALL_RANGE := 24.0         # 小球再近一些，跟着它的镜头才不会离开草地
+const STYLES: PackedStringArray = ["写实", "旷野卡通"]
+
+var _stat_time := 0.0
+var _frame_ms := 16.0
+var _testing := false
+var _vsync := DisplayServer.VSYNC_ENABLED
+
+
+func _ready() -> void:
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
+	get_window().size_changed.connect(_fit_window)
+	_fit_window()
+	_build_panel()
+	ball.sleeping = true    # 有人推它才动，不会自己滚下坡
+
+
+func _exit_tree() -> void:
+	(rocks[0].material as ShaderMaterial).set_shader_parameter(&"look", 0)    # 石头的材质与河流场景共用
+	if _testing:
+		DisplayServer.window_set_vsync_mode(_vsync)
+
+
+## 界面大小跟着窗口走；窗口像素太多时按较低分辨率渲染三维画面再放大。
+func _fit_window() -> void:
+	var window := get_window()
+	var ui := clampf(window.size.y / 900.0, 0.85, 3.0)
+	if not is_equal_approx(window.content_scale_factor, ui):
+		window.content_scale_factor = ui
+	var k := clampf(sqrt(PIXEL_BUDGET / maxf(float(window.size.x) * window.size.y, 1.0)), 0.5, 1.0)
+	get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if k < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	get_viewport().scaling_3d_scale = k
+
+
+func _build_panel() -> void:
+	hud.add_title("天气")
+	hud.add_choices(&"weather", SkyWeather3D.weather_names(), sky.weather, 4)
+	hud.add_check(&"auto", "天气自己变化", sky.auto_change > 0.0)
+	hud.add_buttons({&"bolt": "打一道闪"})
+	hud.add_title("时间")
+	hud.add_slider(&"hour", "时刻", 0.0, 24.0, sky.time_of_day, "%.1f 时")
+	hud.add_check(&"flow", "时间流逝", sky.day_length > 0.0)
+	hud.add_title("画面")
+	hud.add_style(STYLES, 0)
+	hud.add_quality(PackedStringArray(["低", "中", "高"]), sky.quality)
+	hud.add_buttons({&"bench": "性能测试"})
+	hud.add_buttons({&"meadow": "← 草地", &"river": "← 河流"})
+	hud.set_tips("WASD 滚动小球　空格 跳跃　拖动 旋转视角（往下拖可以仰望天空）　滚轮 缩放　1–7 切换天气　T 打闪　P 性能测试　Tab 收起面板")
+	hud.setting_changed.connect(_on_setting)
+	hud.quality_picked.connect(set_quality)
+	hud.style_picked.connect(set_style)
+	hud.action.connect(_on_action)
+	sky.weather_changed.connect(func(w: int) -> void: hud.select_choice(&"weather", w))
+
+
+func set_quality(i: int) -> void:
+	sky.quality = i as SkyWeather3D.Quality
+	river.quality = i as River3D.Quality
+	field.quality = i as GrassField3D.Quality
+	hud.select_quality(i)
+
+
+## 三个插件各有各的风格参数，这里把它们一起换掉，再让演示用的石头、远山和小球配套。
+func set_style(i: int) -> void:
+	var toon := i == 1
+	sky.style = SkyWeather3D.Style.TOON if toon else SkyWeather3D.Style.REALISTIC
+	field.style = GrassField3D.Style.TOON_FIELD if toon else GrassField3D.Style.MEADOW
+	river.style = River3D.Style.TOON if toon else River3D.Style.CLEAR_STREAM
+	for m: ShaderMaterial in [rocks[0].material, landscape.mountain_material]:
+		m.set_shader_parameter(&"look", i)
+	hud.select_style(i)
+
+
+func set_weather(i: int) -> void:
+	sky.weather = i
+	hud.select_choice(&"weather", i)
+
+
+func _on_setting(id: StringName, v: float) -> void:
+	match id:
+		&"weather": sky.weather = int(v)
+		&"hour": sky.time_of_day = v
+		&"flow": sky.day_length = DAY_MINUTES if v > 0.5 else 0.0
+		&"auto": sky.auto_change = 1.0 if v > 0.5 else 0.0
+
+
+func _on_action(id: StringName) -> void:
+	match id:
+		&"bolt": sky.strike_lightning(randf_range(500.0, 1400.0))
+		&"bench": run_benchmark()
+		&"meadow": get_tree().change_scene_to_file("res://demo/main.tscn")
+		&"river": get_tree().change_scene_to_file("res://demo/river.tscn")
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not event.is_pressed() or event.is_echo():
+		return
+	var key := (event as InputEventKey).physical_keycode
+	if key >= KEY_1 and key <= KEY_7:
+		set_weather(key - KEY_1)
+	match key:
+		KEY_SPACE: _jump()
+		KEY_R: ball.respawn()
+		KEY_T: _on_action(&"bolt")
+		KEY_TAB: hud.toggle_panels()
+		KEY_P: run_benchmark()
+		KEY_H: hud.set_all_visible(not hud.visible)
+
+
+func _jump() -> void:
+	if river.is_in_water(ball.global_position - Vector3.UP * 0.2):
+		ball.linear_velocity.y = 3.6
+	else:
+		ball.jump()
+
+
+func _physics_process(_delta: float) -> void:
+	# 漂远的木头回到上游
+	for body in drifters:
+		if body.global_position.x > RANGE or absf(body.global_position.z) > RANGE:
+			var s := river.curve.get_closest_offset(river.to_local(Vector3(-RANGE + 2.0, 0.0, -4.0)))
+			body.global_position = river.to_global(river.curve.sample_baked(s)) + Vector3(randf_range(-2.0, 2.0), 0.3, randf_range(-1.0, 1.0))
+			body.linear_velocity = Vector3.ZERO
+			body.angular_velocity = Vector3.ZERO
+			body.reset_physics_interpolation()
+	if maxf(absf(ball.global_position.x), absf(ball.global_position.z)) > BALL_RANGE:
+		ball.respawn()
+
+
+func _process(delta: float) -> void:
+	_frame_ms = lerpf(_frame_ms, delta * 1000.0, 0.06)
+	_stat_time -= delta
+	if _stat_time > 0.0 or not hud.visible:
+		return
+	_stat_time = 0.25
+	var vp := get_viewport().get_viewport_rid()
+	hud.show_value(&"hour", sky.time_of_day, "%02d:%02d" % [int(sky.time_of_day), int(fposmod(sky.time_of_day, 1.0) * 60.0)])
+	hud.set_stats("%d FPS" % roundi(1000.0 / maxf(_frame_ms, 0.01)),
+			"GPU %.2f ms · CPU %.2f ms\n地面湿度 %d%% · 积水 %d%% · 积雪 %d%%\n风速 %.1f 米/秒 · 绘制调用 %d" % [
+				RenderingServer.viewport_get_measured_render_time_gpu(vp),
+				RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu(),
+				roundi(sky.wetness * 100.0), roundi(sky.puddles * 100.0), roundi(sky.snow_cover * 100.0), sky.get_wind().length(),
+				RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)])
+
+
+# ------------------------------------------------------------------ 性能
+
+## 依次测试几种天气的真实帧时间（临时关闭垂直同步、固定镜头）。
+func run_benchmark() -> void:
+	if _testing:
+		return
+	_testing = true
+	var before := sky.weather
+	var flow := sky.day_length
+	var change := sky.auto_change
+	var adapt := field.adaptive
+	field.adaptive = false
+	sky.day_length = 0.0
+	sky.auto_change = 0.0
+	camera.set_process(false)
+	_vsync = DisplayServer.window_get_vsync_mode()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var px := Vector2(get_window().size) * get_viewport().scaling_3d_scale
+	var lines: PackedStringArray = ["性能测试　%s　%d×%d" % [RenderingServer.get_video_adapter_name(), px.x, px.y], ""]
+	for w: int in [SkyWeather3D.Weather.CLEAR, SkyWeather3D.Weather.CLOUDY, SkyWeather3D.Weather.RAIN, SkyWeather3D.Weather.STORM, SkyWeather3D.Weather.SNOW]:
+		hud.notify_text("正在测试 %s …" % SkyWeather3D.weather_names()[w])
+		sky.jump_to(w)
+		await get_tree().create_timer(1.0).timeout
+		var m := await _measure()
+		lines.append("%s　%.0f FPS　帧 %.2f ms　GPU %.2f ms" % [SkyWeather3D.weather_names()[w], 1000.0 / m.x, m.x, m.y])
+	DisplayServer.window_set_vsync_mode(_vsync)
+	camera.set_process(true)
+	field.adaptive = adapt
+	sky.day_length = flow
+	sky.auto_change = change
+	sky.jump_to(before)
+	_testing = false
+	print("\n".join(lines))
+	hud.notify_text("\n".join(lines))
+	await get_tree().create_timer(12.0).timeout
+	if not _testing:
+		hud.notify_text("")
+
+
+## 平均帧时间、平均 GPU 时间（毫秒）。
+func _measure() -> Vector2:
+	var vp := get_viewport().get_viewport_rid()
+	var frames := 0
+	var gpu := 0.0
+	var start := Time.get_ticks_usec()
+	while Time.get_ticks_usec() - start < 1500000:
+		await get_tree().process_frame
+		gpu += RenderingServer.viewport_get_measured_render_time_gpu(vp)
+		frames += 1
+	return Vector2((Time.get_ticks_usec() - start) / 1000.0 / frames, gpu / frames)

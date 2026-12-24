@@ -74,6 +74,9 @@ var style: Style = Style.MEADOW: set = _set_style, get = _get_style
 ## 在画质档位基础上缩放 LOD 距离。运行时可随时改，不会重建网格。
 @export_range(0.2, 3.0, 0.01) var lod_scale := 1.0: set = _set_lod_scale
 
+## 跟随天气插件（SkyWeather3D）：风、打湿、雨点、积雪。场景里没有天气插件时不起作用。
+@export var react_to_weather := true: set = _set_react_to_weather
+
 @export_group("性能")
 ## 自适应：GPU 吃紧时自动缩短 LOD 距离，空闲时再恢复，画面密度不会突变。
 @export var adaptive := false: set = _set_adaptive
@@ -138,6 +141,7 @@ var _avoided := PackedInt64Array()         # 当前避开了哪些障碍物
 var _terrain_tex: ImageTexture
 var _heights := PackedFloat32Array()
 var _grows := PackedByteArray()            # 每个采样点能否长草
+var _roofed := PackedByteArray()           # 每个采样点头顶有没有屋顶、桥面：下面淋不到雨，也不积雪
 var _hm := Vector2i.ZERO
 
 var _state: DrawableTexture2D
@@ -149,6 +153,7 @@ var _awake := 0.0
 var _body_total := 0
 var _waves: Array[Dictionary] = []
 var _zoom := 1.0
+var _weather := {}
 var _auto_scale := 1.0
 var _auto_timer := 0.0
 var _auto_gpu := 0.0
@@ -261,6 +266,7 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_ENTER_WORLD:
 			add_to_group(&"grass_field")
+			add_to_group(&"weather_listener")
 			# 先补上默认资源：其它脚本在 _ready() 里就能直接写 field.wind.strength = ...
 			_get_profile()
 			_get_wind()
@@ -382,6 +388,7 @@ func _build_material() -> void:
 	_push_profile()
 	_push_wind()
 	_push_ground()
+	_push_weather()
 
 
 func _push_profile() -> void:
@@ -402,6 +409,33 @@ func _push_profile() -> void:
 func _push_wind() -> void:
 	if _material:
 		_get_wind().apply_to(_material)
+
+
+## 天气变化时由天气插件调用，参数见它的说明。没有天气插件也可以自己调用，例如 {wetness = 1.0, rain = 0.6}。
+func _on_weather(weather: Dictionary) -> void:
+	_weather = weather
+	_push_weather()
+
+
+func _push_weather() -> void:
+	if _material == null:
+		return
+	var on := react_to_weather
+	for key: StringName in [&"wetness", &"rain", &"snow_cover", &"puddles"]:
+		var v: float = _weather.get(key, 0.0) if on else 0.0
+		if key != &"puddles":
+			_material.set_shader_parameter(key, v)
+		if ground_material:
+			ground_material.set_shader_parameter(key, v)
+	if _weather.has("wind_speed"):
+		# 3 米/秒是微风，13 米/秒草就被压得抬不起头。积雪和雨水让草变沉，摆得慢一些
+		var speed: float = _weather.wind_speed
+		var w := _get_wind()
+		w.weather = {
+			strength = minf(0.10 + speed * 0.088, 1.6) * (1.0 - 0.45 * float(_weather.get("snow_cover", 0.0))),
+			gust = 0.5 + float(_weather.get("gust", 0.5)), speed = 1.4 + speed * 0.48, direction = float(_weather.get("wind_direction", 0.0)),
+		} if on else {strength = -1.0}
+		_push_wind()
 
 
 func _push_ground() -> void:
@@ -682,6 +716,8 @@ func _sample_collision() -> void:
 	var query := PhysicsRayQueryParameters3D.new()
 	query.collision_mask = ground_layers
 	var movable: Array[RID] = []
+	_roofed.resize(_hm.x * _hm.y)
+	_roofed.fill(0)
 	var i := 0
 	for z in _hm.y:
 		for x in _hm.x:
@@ -695,11 +731,13 @@ func _sample_collision() -> void:
 			query.exclude = movable
 			var hit := space.intersect_ray(query)
 			var guard := 0
+			var top := -INF
 			while hit and guard < 16:
 				if _is_movable(hit.collider):
 					movable.append(hit.rid)        # 忽略会动的物体，只贴合静态地形
 				elif hit.collider is Node and hit.collider.is_in_group(&"no_grass"):
 					covered.append(hit.rid)        # 石头、房屋：取它下面的地面高度，但不长草
+					top = maxf(top, (inv * (hit.position as Vector3)).y)
 				else:
 					break
 				query.exclude = movable + covered
@@ -709,6 +747,7 @@ func _sample_collision() -> void:
 				var h := (inv * (hit.position as Vector3)).y
 				_heights[i] = h
 				found[i] = 1
+				_roofed[i] = 1 if top - h > 1.0 else 0
 				grows[i] = 1 if (hit.normal as Vector3).dot(up) >= limit and covered.is_empty() else 0
 				# 墙面两侧的采样点都不长草，否则插值出来的草会挂在立面上
 				if x > 0 and found[i - 1] and absf(h - _heights[i - 1]) > jump_x:
@@ -789,15 +828,19 @@ func _upload_terrain(grows: PackedByteArray) -> void:
 		lo = 0.0
 		hi = 0.0
 	var span := maxf(hi - lo, 1e-4)
+	if _roofed.size() != _heights.size() or ground_mode != GroundMode.COLLISION:
+		_roofed.resize(_heights.size())
+		_roofed.fill(0)
 	var data := PackedFloat32Array()
-	data.resize(_heights.size() * 2)
+	data.resize(_heights.size() * 4)
 	for i in _heights.size():
 		if not grows[i]:
 			_heights[i] = clampf(_heights[i], lo, hi)
-		data[i * 2] = (_heights[i] - lo) / span
-		data[i * 2 + 1] = grows[i]
-	var image := Image.create_from_data(_hm.x, _hm.y, false, Image.FORMAT_RGF, data.to_byte_array())
-	image.convert(Image.FORMAT_RGH)
+		data[i * 4] = (_heights[i] - lo) / span
+		data[i * 4 + 1] = grows[i]
+		data[i * 4 + 2] = 1.0 - _roofed[i]
+	var image := Image.create_from_data(_hm.x, _hm.y, false, Image.FORMAT_RGBAF, data.to_byte_array())
+	image.convert(Image.FORMAT_RGBAH)
 	_terrain_tex = ImageTexture.create_from_image(image)
 	_ensure_material()
 	_material.set_shader_parameter(&"terrain_map", _terrain_tex)
@@ -1109,6 +1152,12 @@ func _set_ground_material(v: ShaderMaterial) -> void:
 	ground_material = v
 	if _material:
 		_push_ground()
+		_push_weather()
+
+
+func _set_react_to_weather(v: bool) -> void:
+	react_to_weather = v
+	_push_weather()
 
 
 func _set_interaction(v: bool) -> void:

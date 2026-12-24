@@ -18,6 +18,7 @@ var _notice: Label
 var _quality: OptionButton
 var _style: OptionButton
 var _sliders := {}
+var _choices := {}
 
 
 func _ready() -> void:
@@ -128,6 +129,13 @@ func set_slider(id: StringName, value: float) -> void:
 		_sliders[id].value = value
 
 
+## 只更新显示，不当成用户操作。
+func show_value(id: StringName, value: float, text: String) -> void:
+	if _sliders.has(id):
+		_sliders[id].set_value_no_signal(value)
+		(_sliders[id].get_parent().get_child(2) as Label).text = text
+
+
 func add_options(text: String, items: PackedStringArray, selected: int, target: Signal) -> OptionButton:
 	var row := HBoxContainer.new()
 	var name_label := _label(text, 13, Color(1, 1, 1, 0.9))
@@ -160,6 +168,33 @@ func select_style(i: int) -> void:
 
 func select_quality(i: int) -> void:
 	_quality.select(i)
+
+
+## 一组单选按钮，点中后发出 setting_changed(id, 第几个)。
+func add_choices(id: StringName, items: PackedStringArray, selected: int, columns := 4) -> void:
+	var grid := GridContainer.new()
+	grid.columns = columns
+	var group := ButtonGroup.new()
+	var buttons: Array[Button] = []
+	for i in items.size():
+		var b := Button.new()
+		b.text = items[i]
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = i == selected
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.focus_mode = Control.FOCUS_NONE
+		b.add_theme_font_size_override("font_size", 13)
+		b.pressed.connect(func() -> void: setting_changed.emit(id, float(i)))
+		grid.add_child(b)
+		buttons.append(b)
+	_choices[id] = buttons
+	_box.add_child(grid)
+
+
+func select_choice(id: StringName, i: int) -> void:
+	if _choices.has(id) and i < _choices[id].size():
+		(_choices[id][i] as Button).set_pressed_no_signal(true)
 
 
 func add_check(id: StringName, text: String, value: bool) -> void:

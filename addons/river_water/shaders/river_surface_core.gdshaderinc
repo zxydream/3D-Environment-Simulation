@@ -45,6 +45,13 @@ uniform float edge_fade = 0.03;  // 岸线处由透明到不透明的水深
 uniform float rim = 1e9;         // 两层的分界水深。中、高档只有一层，分界在无穷远
 uniform vec2 lod_fade = vec2(1e8, 2e8);    // 从多远开始过渡到低档、到多远完全变成低档
 
+group_uniforms weather;           // 由天气插件写入，见 River3D._on_weather。不下雨时雨圈的计算全部跳过
+uniform float rain = 0.0;        // 雨势 0..1
+uniform float rain_drift = 0.0;  // 雨圈随水流走过的距离（米）
+uniform float rise = 0.0;        // 水位上涨（米）
+uniform float murk = 0.0;        // 被雨水冲浑的程度
+uniform float snow_cover = 0.0;  // 岸上的积雪
+
 group_uniforms look;
 uniform vec3 water_color : source_color = vec3(0.045, 0.17, 0.155);
 uniform vec3 shallow_color : source_color = vec3(0.42, 0.78, 0.72);
@@ -89,6 +96,48 @@ vec4 touch_at(vec2 p) {
 	vec2 q = (p - touch_window.xy) * touch_window.zw;
 	vec2 e = smoothstep(vec2(0.5), vec2(0.45), abs(q));
 	return texture(touch_tex, q + 0.5) * (e.x * e.y);
+}
+
+// 雨点落在水面激起的一圈圈涟漪：xy 坡度，z 波峰（风格化水面用它画白圈）。
+// 几层大小不同的格子叠加，每格每个周期落一滴，格子随水流漂走。
+// 小到看不清的圈先淡出，由更大的粗糙度代替，远处不会闪烁。
+#if defined(RIVER_TOON) || defined(RIVER_LOW_POLY)
+const int RAIN_LAYERS = 2;
+const float RAIN_CELL = 0.95;
+#else
+const int RAIN_LAYERS = 2 + RIVER_LEVEL;
+const float RAIN_CELL = 0.44 + 0.08 * float(RIVER_LEVEL);
+#endif
+
+vec3 rain_rings(vec2 p, float pixel) {
+	vec3 sum = vec3(0.0);
+	p.y -= rain_drift;
+	float cell = RAIN_CELL;
+	for (int i = 0; i < RAIN_LAYERS; i++) {
+		float len = 0.085 * cell + 0.012;                    // 波长（米）
+		float clear = 1.0 - smoothstep(0.20, 0.50, pixel / len);
+		vec2 q = p / cell + vec2(3.7, 9.1) * float(i);
+		q.x += 0.5 * mod(floor(q.y), 2.0);                   // 隔行错开，看不出格子
+		vec2 id = floor(q);
+		vec3 h = fract(id.xyx * vec3(0.1031, 0.1030, 0.0973));
+		h += dot(h, h.yxz + 33.33);
+		h = fract((h.xxy + h.yzz) * h.zyx);
+		float beat = TIME * (0.95 + 0.6 * h.x) + h.y * 9.0;
+		float n = floor(beat);
+		float age = beat - n;
+		vec3 g = fract(h.yzx * 57.3 + n * vec3(0.317, 0.713, 0.529));     // 每个周期换一个落点
+		vec2 d = q - id - 0.33 - 0.34 * g.xy;
+#ifdef RIVER_LOW_POLY
+		float l = max(abs(d.x) * 0.866 + abs(d.y) * 0.5, abs(d.y));       // 低多边形里是六边形的圈
+#else
+		float l = length(d);
+#endif
+		float x = (l - age * 0.33) * cell / len;             // 离波前几个波长：圈外干脆，圈内拖着几道余波
+		float envelope = exp(-x * x * (x > 0.0 ? 3.2 : 0.55)) * (1.0 - age) * (1.0 - age) * smoothstep(0.0, 0.06, age) * step(g.z, rain) * clear;
+		sum += vec3(d / max(l, 1e-3) * -sin(x * TAU), cos(x * TAU)) * envelope;
+		cell *= 0.66;
+	}
+	return sum;
 }
 
 // 这个像素归另一层画。用静止时的水深来分，脚本切分网格时才能用同一个标准
@@ -142,9 +191,9 @@ void vertex() {
 	float far = far_at((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 	v_wave = river_wave(UV, wave_phase, WAVE_SHARE) * wave_room(m);
 #ifdef RIVER_LOW_POLY
-	VERTEX += NORMAL * v_wave.x;
+	VERTEX += NORMAL * (v_wave.x + rise);
 #else
-	VERTEX += NORMAL * v_wave.x * (1.0 - far);   // 远处只保留明暗上的起伏，见 wave_here
+	VERTEX += NORMAL * (v_wave.x * (1.0 - far) + rise);   // 远处只保留明暗上的起伏，见 wave_here
 #endif
 	vec2 q = UV * vec2(0.9, 0.55);
 	v_vary = vec2(
@@ -189,7 +238,7 @@ Ripple flow_ripple(vec2 p, vec2 flow, float phase, float far) {
 #endif
 	b.rg = b.rg * TURN;
 	r.broad = r.slope * 0.80 + b.rg * 0.12;
-	r.slope = r.slope * 0.78 + b.rg * 0.55;
+	r.slope = r.slope * 0.78 + b.rg * (0.55 + 0.45 * rain);        // 雨点把水面打得更碎
 	// 泡沫花纹：大块分布 × 细小气泡。混合会让数值向中间集中，按混合程度拉开，泡沫量才不会忽多忽少
 	float f = mix(a.a, b.a, 0.55);
 	float mixed = 0.55 + 1.5 * w * (1.0 - w);

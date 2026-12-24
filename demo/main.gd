@@ -73,7 +73,8 @@ func _build_panel() -> void:
 	hud.add_slider(&"recovery", "恢复时间", 1.0, 40.0, field.recovery_time, "%.0f 秒")
 	hud.add_check(&"roamers", "自动巡游的物体", true)
 	hud.add_buttons({&"wave": "冲击波", &"clear": "抹平压痕"})
-	hud.add_buttons({&"bench": "性能测试", &"river": "河流场景 →"})
+	hud.add_buttons({&"bench": "性能测试"})
+	hud.add_buttons({&"river": "河流 →", &"weather": "天气 →"})
 	hud.set_tips("WASD 滚动小球　空格 跳跃　点击草地 扔球　拖动 旋转视角　滚轮 缩放　Q / E 切换风格　B 冲击波　1–4 画质　P 性能测试　Tab 收起面板")
 	hud.quality_picked.connect(set_quality)
 	hud.style_picked.connect(func(i: int) -> void: set_style(i + 1))
@@ -170,6 +171,7 @@ func _on_action(id: StringName) -> void:
 		&"clear": field.clear_trails()
 		&"bench": run_benchmark()
 		&"river": get_tree().change_scene_to_file("res://demo/river.tscn")
+		&"weather": get_tree().change_scene_to_file("res://demo/weather.tscn")
 
 
 func _unhandled_key_input(event: InputEvent) -> void:

@@ -53,6 +53,22 @@ create_tween().tween_property(grass, "density", 1.0, 3.0)
 - **河流**：和 River Water 插件一起用时自动避开
 - **自己的节点**：加入 `grass_blocker` 组，并实现 `blocks_grass_at(世界坐标) -> bool`
 
+## 和天气插件一起用
+
+场景里有 Sky Weather 时不需要任何设置，草会跟着天气变：
+
+- **风**：风向、风速、阵风跟随天气，雷暴时整片草被压弯。不会改动你的 `Wind` 资源
+- **雨**：草叶被雨点打得一沉一弹，颜色变深、更有光泽；配套地面湿透、积水，水洼里有雨点涟漪
+- **雪**：从零星几处开始白，逐渐连成一片，草被压低；天晴后化开
+- **屋檐下、桥底下保持干燥**：`Ground Mode` 为 `Collision` 时自动识别，离地 1 米以上的碰撞体才算屋顶
+
+不想跟随就关掉 `React To Weather`。没有天气插件也可以自己控制，没写的项按 0 算：
+
+```gdscript
+grass._on_weather({rain = 0.5, wetness = 1.0, puddles = 0.6})
+grass._on_weather({snow_cover = 0.8})
+```
+
 ## 常用代码
 
 ```gdscript
@@ -81,6 +97,7 @@ create_tween().tween_property(grass.wind, "strength", 1.2, 3.0)
 | Wind | 风场资源。多块草地共用一个，风浪就会连续吹过去 |
 | Quality | 画质档位。切换时重建一次网格 |
 | LOD Scale | 整体缩放 LOD 距离。运行时可随时改，不重建网格 |
+| React To Weather | 跟随天气插件，见上文。场景里没有天气插件时不起作用 |
 | Adaptive / Target FPS | 自适应：GPU 吃紧时自动缩短 LOD 距离，空闲后恢复 |
 | Ground Mode / Max Slope | 平地、贴合碰撞体、高度图；超过多陡的坡不长草 |
 | Ground Resolution | 贴合地形的采样间距，大地形可以调大来加快载入 |

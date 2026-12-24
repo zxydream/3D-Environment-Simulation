@@ -31,6 +31,8 @@ var _frame_ms := 16.0
 var _testing := false
 var _vsync := DisplayServer.VSYNC_ENABLED
 var _rain: GPUParticles3D
+var _rain_now := 0.0
+var _wet := 0.0
 var _source := Vector3.ZERO
 var _ball_real: Material
 var _ball_styled := ShaderMaterial.new()
@@ -46,6 +48,7 @@ func _ready() -> void:
 	_ball_styled.shader = preload("actors/ball_styled.gdshader")
 	_ball_styled.set_shader_parameter(&"color_a", Color(0.86, 0.22, 0.14))
 	_ball_styled.set_shader_parameter(&"color_b", Color(0.95, 0.93, 0.88))
+	river.rain_rise = 0.0    # 地块两端的水面剖面是固定高度，这里不涨水
 	_build_panel()
 
 
@@ -76,7 +79,8 @@ func _build_panel() -> void:
 	hud.add_slider(&"hour", "时刻", 6.2, 17.9, day.hour, "%.1f 时")
 	hud.add_slider(&"density", "草的密度", 0.0, 2.0, field.density, "%.1f 倍")
 	hud.add_check(&"rain", "下雨", false)
-	hud.add_buttons({&"bench": "性能测试", &"meadow": "← 草地场景"})
+	hud.add_buttons({&"bench": "性能测试"})
+	hud.add_buttons({&"meadow": "← 草地", &"weather": "天气 →"})
 	hud.set_tips("点击水面 扔球　WASD 滚动小球　空格 跳跃　拖动 旋转视角　滚轮 缩放　Q / E 切换风格　1–3 画质　P 性能测试　Tab 收起面板")
 	hud.quality_picked.connect(set_quality)
 	hud.style_picked.connect(func(i: int) -> void: set_style(i + 1))
@@ -135,6 +139,7 @@ func _on_action(id: StringName) -> void:
 	match id:
 		&"bench": run_benchmark()
 		&"meadow": get_tree().change_scene_to_file("res://demo/main.tscn")
+		&"weather": get_tree().change_scene_to_file("res://demo/weather.tscn")
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -161,6 +166,7 @@ func _jump() -> void:
 
 
 # ------------------------------------------------------------------ 雨
+# 雨丝只落在这块地上，所以用普通粒子。水面的雨圈、湿草是河流和草地自己画的：没有天气插件，也能直接告诉它们下雨了。
 
 func _set_rain(on: bool) -> void:
 	if _rain == null:
@@ -311,11 +317,13 @@ func _measure() -> Vector2:
 
 
 func _process(delta: float) -> void:
-	if _rain and _rain.emitting:
-		for i in 3:
-			var at := randf() * river.curve.get_baked_length()
-			var p := river.curve.sample_baked(at) + Vector3(randf_range(-1.6, 1.6), 0.0, randf_range(-1.6, 1.6))
-			river.add_ripple(river.to_global(p), 0.09, randf_range(0.25, 0.6))
+	var raining := _rain != null and _rain.emitting
+	var rain := move_toward(_rain_now, 0.7 if raining else 0.0, delta * 0.6)
+	var wet := move_toward(_wet, 1.0 if raining else 0.0, delta * (0.12 if raining else 0.05))
+	if rain != _rain_now or wet != _wet:
+		_rain_now = rain
+		_wet = wet
+		get_tree().call_group(&"weather_listener", &"_on_weather", {rain = rain, wetness = wet, puddles = wet})
 	_frame_ms = lerpf(_frame_ms, delta * 1000.0, 0.06)
 	_stat_time -= delta
 	if _stat_time > 0.0 or not hud.visible:

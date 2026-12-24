@@ -1,0 +1,14 @@
+[remap]
+
+importer="image"
+type="Image"
+uid="uid://1i8agv7hachk"
+path="res://.godot/imported/cloud_noise.png-0ba41e3a8f224eaddccbe0df799a61a1.image"
+
+[deps]
+
+source_file="res://addons/sky_weather/textures/cloud_noise.png"
+dest_files=["res://.godot/imported/cloud_noise.png-0ba41e3a8f224eaddccbe0df799a61a1.image"]
+
+[params]
+

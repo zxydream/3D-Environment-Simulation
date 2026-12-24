@@ -26,7 +26,7 @@ uniform float view_zoom = 1.0;
 uniform sampler2D interaction_map : filter_linear, repeat_disable, hint_default_black;
 uniform vec4 interaction_window = vec4(0.0, 0.0, 0.1, 0.1);
 uniform sampler2D density_mask : filter_linear, repeat_disable, hint_default_white;  // 不长草的地方露出泥土
-uniform sampler2D grow_map : filter_linear, repeat_disable, hint_default_white;  // G 通道：太陡、水里、石头上不长草，露出泥土
+uniform sampler2D grow_map : filter_linear, repeat_disable, hint_default_white;  // G 通道：太陡、水里、石头上不长草，露出泥土；B 通道：头顶没有遮挡
 uniform vec4 grow_uv = vec4(1.0, 1.0, 0.0, 0.0);
 uniform mat4 world_to_field;
 uniform vec2 field_size = vec2(0.0);
@@ -52,6 +52,12 @@ uniform float color_steps = 0.0;
 uniform vec3 glow_color : source_color = vec3(0.3, 0.9, 1.0);
 uniform float glow_touch = 0.0;
 
+group_uniforms weather;       // 由天气插件写入，见 GrassField3D._on_weather
+uniform float wetness : hint_range(0.0, 1.0) = 0.0;
+uniform float puddles : hint_range(0.0, 1.0) = 0.0;
+uniform float rain : hint_range(0.0, 1.0) = 0.0;
+uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
+
 varying vec3 v_world;
 varying vec3 v_normal;
 varying vec2 v_field;
@@ -62,8 +68,28 @@ void vertex() {
 	v_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 }
 
+// 该处能不能长草。草地范围以外的地形当作都长着草，远看连成一片
 float grows_at(vec2 field_uv) {
-	return smoothstep(0.15, 0.85, texture(grow_map, field_uv * grow_uv.xy + grow_uv.zw).g);
+	vec2 off = abs(field_uv - 0.5);
+	float inside = 1.0 - smoothstep(0.49, 0.50, max(off.x, off.y));
+	return mix(1.0, smoothstep(0.15, 0.85, texture(grow_map, field_uv * grow_uv.xy + grow_uv.zw).g), inside);
+}
+
+// 该处能不能淋到雨雪：屋檐下、桥底下是 0
+float open_sky(vec2 field_uv) {
+	vec2 off = abs(field_uv - 0.5);
+	return max(smoothstep(0.35, 0.75, texture(grow_map, field_uv * grow_uv.xy + grow_uv.zw).b), step(0.5, max(off.x, off.y)));
+}
+
+// 该处的积雪：平缓的地方先白，陡坡上存不住
+float snow_at(float noise, float up) {
+	return smoothstep(0.0, 0.22, snow_cover * 1.25 - (1.0 - noise) * 0.95 * (1.0 - snow_cover * 0.6)) * smoothstep(0.45, 0.80, up) * step(0.001, snow_cover);
+}
+
+// 雪先积在哪里：近处看细节，远处只看大块的疏密。只用一种大小的噪声，远看会露出整齐的重复
+float drifts(vec2 p, float detail, float dist) {
+	float big = texture(noise_map, p * 0.0137 + 0.13).a * 0.55 + texture(noise_map, p.yx * 0.0431 + 0.57).a * 0.45;
+	return sat(mix(detail, 0.5, smoothstep(8.0, 70.0, dist)) * 0.5 + (big - 0.5) * 0.9 + 0.25);
 }
 
 void fragment() {
@@ -94,6 +120,11 @@ void fragment() {
 			float beach = COLOR.r * layer_amount;
 			surface = mix(surface, to_linear(layer_color, OUTPUT_IS_SRGB) * mix(0.90, 1.08, band_tone(grain, 3.0, fwidth(grain))), smoothstep(0.46, 0.54, beach));
 			surface *= mix(1.0, 0.72, smoothstep(0.46, 0.54, COLOR.g * layer_amount));
+		}
+		if (wetness + snow_cover > 0.0) {
+			float open_air = open_sky(v_field);
+			surface *= mix(1.0, 0.74, wetness * open_air);
+			surface = mix(surface, vec3(0.82, 0.88, 0.97), snow_at(drifts(v_world.xz, grain, dist), gn.y) * (1.0 - COLOR.b * layer_amount) * open_air);
 		}
 		ALBEDO = from_linear(surface, OUTPUT_IS_SRGB);
 		vec3 normal = look == 2 ? normalize(cross(dFdx(VERTEX), dFdy(VERTEX)) + vec3(0.0, 0.0, 1e-9)) : normalize((VIEW_MATRIX * vec4(gn, 0.0)).xyz);
@@ -145,7 +176,8 @@ void fragment() {
 
 		// 远到单根草已经看不清时，地面直接呈现草冠的平均颜色，草的淡出距离之外也不会露馅
 		float far = smoothstep(12.0, 48.0, dist) * undergrowth * (1.0 - steep) * planted;
-		albedo = mix(albedo, to_linear(canopy_color, OUTPUT_IS_SRGB) * brightness * mix(0.82, 1.18, patch_a) * mix(0.9, 1.1, fbm), far);
+		float tuft = texture(noise_map, v_world.xz * 0.83 + 0.2).a;
+		albedo = mix(albedo, to_linear(canopy_color, OUTPUT_IS_SRGB) * brightness * mix(0.82, 1.18, patch_a) * mix(0.9, 1.1, fbm) * mix(0.70, 1.30, tuft), far);
 		shade *= 1.0 - far;
 
 		float wet = 0.0;
@@ -162,11 +194,43 @@ void fragment() {
 			wet = COLOR.g * (1.0 - COLOR.b) * layer_amount;
 		}
 
-		vec3 n = normalize(gn + bump * normal_depth * (1.0 - far));
+		// ---- 天气：湿土发暗发亮，低洼处积水，雪盖住一切 ----
+		float rough = mix(0.95, 0.38, wet);
+		float shine = mix(0.2, 0.45, wet);
+		float bumpy = normal_depth * (1.0 - far);
+		vec2 ripple = vec2(0.0);
+		float exposed = (1.0 - COLOR.b * layer_amount) * (wetness + snow_cover > 0.0 ? open_sky(v_field) : 1.0);     // 河面以下、屋檐下不受影响
+		if (wetness > 0.0) {
+			float soak = wetness * exposed;
+			albedo *= mix(vec3(1.0), vec3(0.52, 0.53, 0.55), soak * (1.0 - wet * 0.7));
+			rough = mix(rough, 0.46, soak * (1.0 - far));
+			shine = mix(shine, 0.45, soak);
+			float low = texture(noise_map, v_world.xz * 0.17 + 0.37).a * 0.65 + (1.0 - strands * 2.0) * 0.22 + fbm * 0.13;
+			float pool = smoothstep(0.0, 0.07, puddles * 0.50 - low + 0.06) * smoothstep(0.93, 0.988, gn.y) * (1.0 - 0.7 * planted) * (1.0 - far) * exposed;
+			if (pool > 0.0) {
+				albedo *= mix(1.0, 0.45, pool);
+				rough = mix(rough, 0.05, pool);
+				shine = mix(shine, 0.5, pool);
+				bumpy *= 1.0 - pool;
+				if (rain > 0.0 && dist < 14.0) {
+					ripple = rain_rings(v_world.xz, TIME, rain) * (pool * 0.55 * smoothstep(14.0, 6.0, dist));
+				}
+			}
+		}
+		if (snow_cover > 0.0) {
+			float snow = snow_at(drifts(v_world.xz, fbm * 0.6 + strands * 0.8, dist), gn.y + bump.y) * exposed;
+			albedo = mix(albedo, vec3(0.80, 0.85, 0.93), snow);
+			rough = mix(rough, 0.82, snow);
+			shine = mix(shine, 0.35, snow);
+			bumpy *= 1.0 - 0.75 * snow;
+			shade *= 1.0 - 0.6 * snow;
+		}
+
+		vec3 n = normalize(gn + bump * bumpy + vec3(ripple.x, 0.0, ripple.y));
 		NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 		ALBEDO = from_linear(albedo * (1.0 - shade * 0.25), OUTPUT_IS_SRGB);
-		ROUGHNESS = mix(0.95, 0.38, wet);
-		SPECULAR = mix(0.2, 0.45, wet);
+		ROUGHNESS = rough;
+		SPECULAR = shine;
 		AO = 1.0 - shade;
 		AO_LIGHT_AFFECT = 0.7;
 	}
