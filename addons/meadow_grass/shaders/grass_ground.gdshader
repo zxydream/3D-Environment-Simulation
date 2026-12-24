@@ -97,7 +97,7 @@ float drifts(vec2 p, float detail, float dist) {
 // 不这样处理，远处的树影会被压成几条锯齿状的黑带
 float shadow_lift(vec3 n, vec3 view, mat4 to_world, float dist) {
 	float facing = dot(n, (to_world * vec4(view, 0.0)).xyz);
-	return 0.85 * smoothstep(0.08, 0.02, facing) * smoothstep(5.0, 16.0, dist);
+	return 0.85 * smoothstep(0.12, 0.03, facing) * smoothstep(5.0, 16.0, dist);
 }
 
 void fragment() {
