@@ -11,7 +11,7 @@ config_version=5
 [application]
 
 config/name="3D Environment Simulation"
-config/description="可互动的草地、河流与天气。三个插件都可以单独拷走：addons/meadow_grass（草地，8 种风格）、addons/river_water（河流，6 种风格）、addons/sky_weather（天空、昼夜与天气）。"
+config/description="可互动的草地、河流、树林与天气。四个插件都可以单独拷走：addons/meadow_grass（草地，8 种风格）、addons/river_water（河流，6 种风格）、addons/tree_forest（程序化树林，3 种风格）、addons/sky_weather（天空、昼夜与天气）。"
 run/main_scene="res://demo/weather.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
