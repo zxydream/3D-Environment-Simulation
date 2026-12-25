@@ -8,7 +8,7 @@ enum Kind { FLAME, SMOKE, SPARK }
 
 static var _quad: ArrayMesh
 
-var material := ShaderMaterial.new()
+var material: ShaderMaterial
 var _multimesh: RID
 var _instance: RID
 var _size := 0
@@ -18,10 +18,14 @@ var _box := AABB()
 var _data: Array[Vector4] = []      # 每格的 (时刻, 寿命, 随机数, 种类)，换算时间起点时用
 
 
-func _init(size: int, scenario: RID) -> void:
+## shared：和另一池共用同一份材质，参数只需设置一次。
+func _init(size: int, scenario: RID, shared: ShaderMaterial = null) -> void:
 	_size = size
-	material.shader = SHADER
-	material.set_shader_parameter(&"noise_map", NOISE)
+	material = shared
+	if material == null:
+		material = ShaderMaterial.new()
+		material.shader = SHADER
+		material.set_shader_parameter(&"noise_map", NOISE)
 	if _quad == null:
 		# 竖着分四段，火焰才能弯
 		var v := PackedVector3Array()

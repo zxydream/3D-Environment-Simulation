@@ -117,7 +117,7 @@ void fragment() {
 			discard;
 		}
 		char = smoothstep(0.0, mix(6.0, 2.2, leafy), t);
-		EMISSION = from_linear(mix(ember_glow(t, grain), vec3(2.1, 0.55, 0.06) * smoothstep(0.3, 1.3, t), leafy), OUTPUT_IS_SRGB);
+		EMISSION = from_linear(mix(ember_glow(t, grain), vec3(0.95, 0.20, 0.018) * (smoothstep(0.3, 1.3, t) * smoothstep(0.30, 0.75, grain)), leafy), OUTPUT_IS_SRGB);
 	}
 	float ao = sat(s.b);
 #ifdef LOOK_TOON

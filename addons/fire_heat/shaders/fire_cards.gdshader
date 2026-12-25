@@ -15,7 +15,7 @@ uniform vec2 wind = vec2(0.0);     // 风的方向 × 强度
 uniform vec2 thin_out = vec2(14.0, 60.0);    // 从多远开始减少张数、到多远最少
 uniform float far = 160.0;
 uniform float smoke_light = 0.5;   // 天光的亮度，夜里的烟是黑的
-uniform float gain = 1.9;
+uniform float gain = 1.45;
 uniform int look = 0;              // 0 写实 1 卡通
 
 varying flat vec4 v_kind;          // 种类，随机数，浓淡，时间
@@ -52,22 +52,23 @@ void vertex() {
 			float y = VERTEX.y;
 			world = base + side * (VERTEX.x * wide * mix(0.6, 1.0, strong)) + vec3(0.0, y * h, 0.0) + blow * (y * y * h * 0.55);
 			world += side * (sin(t * 5.1 + y * 3.0) * 0.07 * y * h);
+			world += to_cam * (wide * 0.35);      // 往镜头方向挪一点，不会被自己烧着的叶子挡住
 			v_kind = vec4(0.0, seed, smoothstep(0.0, 0.35, strong), t);
 		} else if (kind < 1.5) {
 			// 烟：一团一团往上升，越升越大、越淡
 			float rise = fract(t * 0.16);
-			float s = wide * (0.5 + 1.5 * rise);
+			float s = wide * (0.8 + 2.2 * rise);
 			vec3 up = cross(to_cam, side);
 			world = base + vec3(0.0, tall * rise, 0.0) + blow * (rise * tall * 0.8);
-			world += (side * VERTEX.x + up * (VERTEX.y * 2.0 - 1.0)) * s;
-			v_kind = vec4(1.0, seed + floor(t * 0.16) * 0.37, strong * smoothstep(0.0, 0.18, rise) * (1.0 - rise) * smoothstep(1.0, 5.0, dist), t);
+			world += (side * VERTEX.x + up * (VERTEX.y - 0.5)) * s;
+			v_kind = vec4(1.0, seed + floor(t * 0.16) * 0.37, strong * smoothstep(0.0, 0.10, rise) * (1.0 - rise) * smoothstep(1.0, 5.0, dist), t);
 		} else {
 			// 火星：打着旋往上飘
 			float rise = fract(t * 0.45);
 			float turn = t * 2.3 + seed * 40.0;
 			world = base + vec3(sin(turn) * 0.25, rise * tall, cos(turn * 0.8) * 0.25) * vec3(1.0 + rise, 1.0, 1.0 + rise) + blow * (rise * tall * 0.9);
 			vec3 up = cross(to_cam, side);
-			world += (side * VERTEX.x + up * (VERTEX.y * 2.0 - 1.0)) * (0.012 + 0.0012 * dist);
+			world += (side * VERTEX.x + up * (VERTEX.y - 0.5)) * (0.018 + 0.0012 * dist);
 			v_kind = vec4(2.0, seed, strong * (1.0 - rise), t);
 		}
 		VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
@@ -89,7 +90,8 @@ void fragment() {
 		// 下宽上尖，边缘被噪声撕成火舌
 		float body = 1.0 - x * x * (1.15 + 2.6 * y * y);
 		float v = body * (1.05 - y * 0.95) + (n - 0.52) * (0.55 + 1.75 * y) - 0.06;
-		v -= (1.0 - smoothstep(0.0, 0.26, y)) * (0.30 + 1.1 * x * x);      // 底边收圆，挂在树上时才不像被切平
+		float foot = 1.0 - smoothstep(0.02, 0.34, y - x * x * 0.22 + (n - 0.5) * 0.30);      // 底边由噪声撕开并渐渐淡出，看不到面片的下沿
+		v -= foot * 1.25;
 		v -= smoothstep(0.70, 1.0, y) * 0.7 + smoothstep(0.75, 1.0, abs(x)) * 0.5;      // 火舌不能碰到面片的边
 		if (look == 1) {
 			cover = step(0.22, v) * step(0.2, v_kind.z);
@@ -100,13 +102,13 @@ void fragment() {
 			cover = smoothstep(0.12, 0.44, v) * v_kind.z;
 			float hot = smoothstep(0.25, 1.05, v);
 			color = mix(vec3(0.95, 0.13, 0.012), vec3(1.0, 0.42, 0.06), smoothstep(0.0, 0.45, hot));
-			color = mix(color, vec3(1.0, 0.78, 0.34), smoothstep(0.45, 1.0, hot));
+			color = mix(color, vec3(1.0, 0.70, 0.25), smoothstep(0.45, 1.0, hot));
 			color *= gain * (0.40 + 0.75 * hot) * cover;
-			cover *= 0.72;
+			cover *= 0.80;      // 盖住身后的大半，重叠再多也不会一片白
 		}
 	} else if (v_kind.x < 1.5) {
 		float r = length(vec2(x, y * 2.0 - 1.0));
-		float n = texture(noise_map, vec2(x, y) * 0.23 + seed).r * 0.6 + texture(noise_map, vec2(x, y) * 0.55 - seed).g * 0.4;
+		float n = texture(noise_map, vec2(x, y * 2.0) * 0.16 + seed).r * 0.6 + texture(noise_map, vec2(x, y * 2.0) * 0.41 - seed).g * 0.4;
 		cover = smoothstep(0.0, 0.7, 1.0 - r + (n - 0.5) * 0.9) * v_kind.z * 0.42;
 		color = mix(vec3(0.06, 0.055, 0.05), vec3(0.34, 0.33, 0.32), n) * smoke_light * cover;
 	} else {

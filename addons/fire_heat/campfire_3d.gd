@@ -99,7 +99,7 @@ func _place_cards() -> void:
 		var a := i * 2.4
 		var r := (0.05 + 0.21 * (i % 3) * 0.5) * fire_size
 		var s := (0.62 if i < 3 else 0.44) * fire_size
-		_cards.add(Cards.Kind.FLAME, p + Vector3(cos(a) * r, 0.10 * fire_size, sin(a) * r), s, s * 1.85, 0.0, 0.0, 0.1 + i * 0.131)
+		_cards.add(Cards.Kind.FLAME, p + Vector3(cos(a) * r, -0.06 * fire_size, sin(a) * r), s, s * 2.0, 0.0, 0.0, 0.1 + i * 0.131)
 	for i in 2:
 		_cards.add(Cards.Kind.SMOKE, p + Vector3.UP * 0.9 * fire_size, 0.55 * fire_size, 4.5 * fire_size, 0.0, 0.0, 0.07 + i * 0.013)
 	for i in 6:

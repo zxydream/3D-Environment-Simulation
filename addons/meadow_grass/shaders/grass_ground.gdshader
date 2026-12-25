@@ -103,13 +103,13 @@ float shadow_lift(vec3 n, vec3 view, mat4 to_world, float dist) {
 // 草烧过以后的地面：先是一层黑灰，里面有几点余烬，冷了以后泛白
 // 两层方向、大小都不同的噪声叠在一起，看不出贴图在重复
 float ash_grain(vec2 p, float strands) {
-	float a = texture(noise_map, mat2(vec2(0.80, 0.60), vec2(-0.60, 0.80)) * p * 0.097).a;
-	float b = texture(noise_map, mat2(vec2(0.28, 0.96), vec2(-0.96, 0.28)) * p * 0.37 + 0.4).a;
+	float a = texture(noise_map, mat2(vec2(0.80, 0.60), vec2(-0.60, 0.80)) * p * 0.17).a;
+	float b = texture(noise_map, mat2(vec2(0.28, 0.96), vec2(-0.96, 0.28)) * p * 0.61 + 0.4).a;
 	return sat(a * 0.62 + b * 0.38 + strands);
 }
 
 vec3 ash_color(float grain, float age) {
-	return mix(vec3(0.016, 0.014, 0.012), vec3(0.115, 0.108, 0.100), smoothstep(0.42, 0.85, grain) * smoothstep(3.0, 13.0, age));
+	return mix(vec3(0.016, 0.014, 0.012), vec3(0.050, 0.047, 0.044), smoothstep(0.38, 0.95, grain) * smoothstep(3.0, 13.0, age));
 }
 
 vec3 embers(float grain, float age) {

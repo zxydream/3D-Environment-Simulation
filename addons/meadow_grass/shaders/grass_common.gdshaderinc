@@ -29,7 +29,7 @@ uniform float heat_now = 0.0;
 // x = 已经烧了几秒（没着火时是很大的负数），y = 雪化了多少。
 // wobble 是 -0.5..0.5 的噪声：把取样点推歪一点，火线和焦土的边缘才不会沿着格子走
 vec2 heat_at(vec2 p, vec2 wobble) {
-	vec2 uv = (p + wobble * 0.9 - heat_window.xy) * heat_window.zw;
+	vec2 uv = (p + wobble * 1.3 - heat_window.xy) * heat_window.zw;
 	if (heat_window.z <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
 		return vec2(-1000.0, 0.0);
 	}

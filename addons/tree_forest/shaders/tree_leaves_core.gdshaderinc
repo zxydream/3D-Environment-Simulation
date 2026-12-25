@@ -120,7 +120,7 @@ void fragment() {
 	float char = smoothstep(0.0, 2.2, v_burn);
 	c = mix(c, vec3(0.020, 0.015, 0.011), char);
 	if (char > 0.0 && v_burn < 7.0) {
-		EMISSION = from_linear(vec3(2.1, 0.55, 0.06) * (smoothstep(0.3, 1.3, v_burn) * (1.0 - smoothstep(2.5, 5.5, v_burn)) * smoothstep(0.35, 0.75, v_misc.x * 0.5 + tex.r * 0.5)), OUTPUT_IS_SRGB);
+		EMISSION = from_linear(vec3(0.95, 0.20, 0.018) * (smoothstep(0.3, 1.3, v_burn) * (1.0 - smoothstep(2.5, 5.5, v_burn)) * smoothstep(0.45, 0.85, v_misc.x * 0.6 + tex.r * 0.4)), OUTPUT_IS_SRGB);
 	}
 	float snow = (1.0 - char) * snow_on(n_world, ao, sat(v_misc.x * 0.20 + tex.r * 0.75 + tex.b * 0.25 - 0.10));
 	ALBEDO = from_linear(mix(c, snow_color(OUTPUT_IS_SRGB), snow), OUTPUT_IS_SRGB);

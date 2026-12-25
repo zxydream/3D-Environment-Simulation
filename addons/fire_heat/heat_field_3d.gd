@@ -22,9 +22,9 @@ enum Quality { LOW, MEDIUM, HIGH }
 const Cards := preload("fire_cards.gd")
 ## 面片总数、每几格放一张火焰、灯光数量、同时燃烧的格数、同时燃烧的树、每棵树几张火焰
 const TIERS: Array[Dictionary] = [
-	{cards = 260, every = 0.34, lights = 1, cells = 320, trees = 4, tree_cards = 9, thin = Vector2(8.0, 40.0)},
-	{cards = 520, every = 0.60, lights = 2, cells = 640, trees = 8, tree_cards = 14, thin = Vector2(12.0, 55.0)},
-	{cards = 900, every = 0.90, lights = 4, cells = 1100, trees = 14, tree_cards = 20, thin = Vector2(18.0, 80.0)},
+	{cards = 260, every = 0.34, lights = 1, cells = 320, trees = 4, tree_cards = 13, thin = Vector2(8.0, 40.0)},
+	{cards = 520, every = 0.60, lights = 2, cells = 640, trees = 8, tree_cards = 20, thin = Vector2(12.0, 55.0)},
+	{cards = 900, every = 0.80, lights = 4, cells = 1100, trees = 14, tree_cards = 28, thin = Vector2(18.0, 80.0)},
 ]
 const NEVER := 1000.0            # 没着过的格子。贴图存的是半精度浮点数，数值不能太大
 const DONE := -100.0             # 早就烧完了
@@ -89,6 +89,7 @@ var _trees := {}                            # 格子 -> [树林, 编号]
 var _power := 1.0
 var _quench := false
 var _cards: Cards
+var _tree_cards: Cards                       # 树上的火单独一池，草地大火不会把它挤掉
 var _lamps: Array[OmniLight3D] = []
 var _recent := PackedInt32Array()           # 最近点着的格子，用来摆灯
 var _recent_tree := {}
@@ -173,7 +174,15 @@ func restore() -> void:
 	_recent.clear()
 	_recent_tree.clear()
 	_cards.clear()
+	_tree_cards.clear()
 	_quench = false
+	var kept := PackedInt32Array()
+	for i in _warm:      # 篝火正烤着的地方不动，其余的雪盖回来
+		if _held.has(i):
+			kept.append(i)
+		else:
+			_melt[i] = 0.0
+	_warm = kept
 	for i in _at.size():
 		_put(i)
 	_upload()
@@ -226,7 +235,7 @@ func is_active() -> bool:
 
 
 func get_statistics() -> Dictionary:
-	return {burning = _burning, burning_trees = _burning_trees, cards = _cards.count() if _cards else 0, cells = _n, active = _pending > 0, melted = _warm.size()}
+	return {burning = _burning, burning_trees = _burning_trees, cards = _cards.count() + _tree_cards.count() if _cards else 0, cells = _n, active = _pending > 0, melted = _warm.size()}
 
 
 ## 范围框，编辑器用。
@@ -252,7 +261,9 @@ func _notification(what: int) -> void:
 		NOTIFICATION_EXIT_WORLD, NOTIFICATION_PREDELETE:
 			if _cards:
 				_cards.free_rids()
+				_tree_cards.free_rids()
 				_cards = null
+				_tree_cards = null
 			if what == NOTIFICATION_EXIT_WORLD and not Engine.is_editor_hint():
 				get_tree().call_group(&"heat_listener", &"_on_heat", {})
 
@@ -287,7 +298,10 @@ func _build() -> void:
 func _build_view() -> void:
 	if _cards:
 		_cards.free_rids()
-	_cards = Cards.new(TIERS[quality].cards, get_world_3d().scenario)
+		_tree_cards.free_rids()
+	var tier: Dictionary = TIERS[quality]
+	_cards = Cards.new(tier.cards, get_world_3d().scenario)
+	_tree_cards = Cards.new(tier.trees * (tier.tree_cards + 3 + 3 * int(quality)), get_world_3d().scenario, _cards.material)
 	_cards.material.set_shader_parameter(&"thin_out", TIERS[quality].thin)
 	_cards.material.set_shader_parameter(&"look", look)
 	for lamp in _lamps:
@@ -355,6 +369,7 @@ func _wake() -> void:
 func _settle() -> void:
 	_pending = 0
 	_cards.clear()
+	_tree_cards.clear()
 	_trees.clear()
 	_recent.clear()
 	_recent_tree.clear()
@@ -582,19 +597,22 @@ func _dress_tree(i: int, shape: Dictionary, start: float) -> void:
 	var low: float = h * shape.crown_start
 	for k in count:
 		var u := (k + 0.5) / count
-		var y := h * u * 0.86
-		var a := TAU * fposmod(u * 5.236 + _luck(i, 40), 1.0) * 1.0
-		var crown := smoothstep(low * 0.6, low + 0.6, y) * (1.0 - 0.75 * smoothstep(low, h, y))
-		var r: float = shape.crown_radius * 0.72 * crown * (0.45 + 0.55 * _luck(i, 50 + k)) + 0.12
-		var s := lerpf(0.9, 1.9, crown) * clampf(h / 8.0, 0.5, 1.6)
-		var p: Vector3 = shape.position + Vector3(cos(a) * r, y - 0.1, sin(a) * r)
-		var burn := lerpf(17.0, 11.0, crown) * (0.8 + 0.4 * _luck(i, 60 + k))
-		_cards.add(Cards.Kind.FLAME, p, s, s * 1.75, start + u * 4.5, burn, _luck(i, 70 + k))
+		var y := h * (0.02 + 0.86 * u)
+		var a := TAU * fposmod(k * 0.618 + _luck(i, 40), 1.0)
+		# 树冠在这个高度有多宽：针叶树是上尖下宽的锥形，阔叶树中间最宽
+		var t := clampf((y - low) / maxf(h - low, 0.1), 0.0, 1.0)
+		var wide: float = shape.crown_radius * ((1.0 - t) if shape.evergreen else sqrt(maxf(1.0 - (2.0 * t - 0.9) ** 2, 0.0))) if y > low else 0.0
+		var s := clampf(0.70 + wide * 0.62, 0.8, 2.1)
+		var r := maxf(wide * 0.95 - s * 0.30, 0.0) * sqrt(_luck(i, 50 + k)) + 0.08
+		var p: Vector3 = shape.position + Vector3(cos(a) * r, y - 0.35 * s, sin(a) * r)
+		# 和叶子一起烧完；树干上的火再多留一会儿
+		var burn := (7.0 if wide > 0.3 else 15.0) * (0.85 + 0.3 * _luck(i, 60 + k))
+		_tree_cards.add(Cards.Kind.FLAME, p, s, s * 1.7, start + u * 5.0, burn, _luck(i, 70 + k))
 	if smoke:
 		for k in 1 + int(quality):
-			_cards.add(Cards.Kind.SMOKE, shape.position + Vector3.UP * h * 0.7, 2.6, h * 1.3, start + 3.0 + k, 24.0, _luck(i, 80 + k))
+			_tree_cards.add(Cards.Kind.SMOKE, shape.position + Vector3.UP * h * 0.7, 2.6, h * 1.3, start + 3.0 + k, 24.0, _luck(i, 80 + k))
 	for k in 2 + 2 * int(quality):
-		_cards.add(Cards.Kind.SPARK, shape.position + Vector3.UP * h * 0.4, 1.0, h * 1.1, start + 2.0, 18.0, _luck(i, 90 + k))
+		_tree_cards.add(Cards.Kind.SPARK, shape.position + Vector3.UP * h * 0.4, 1.0, h * 1.1, start + 2.0, 18.0, _luck(i, 90 + k))
 	_recent_tree[i] = shape
 
 
@@ -697,6 +715,7 @@ func _rebase() -> void:
 	for i: int in seen:
 		_put(i)
 	_cards.rebase(EPOCH)
+	_tree_cards.rebase(EPOCH)
 	_upload()      # 时间和贴图必须在同一帧里换
 
 
