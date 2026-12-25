@@ -3,6 +3,8 @@
 #include "tree_common.gdshaderinc"
 
 #define FRAMES 6.0
+#define CARD_TILT 0.42        // 这两个值与 tree_impostor_baker.gd 相同
+#define WEIGHT_FLOOR 0.06
 
 uniform sampler2DArray shot_map : filter_linear_mipmap, repeat_disable;       // R 深浅 G 是不是叶子 B 遮蔽 A 覆盖率（预乘）
 uniform sampler2DArray shot_normal : filter_linear_mipmap, repeat_disable;    // RG 法线的球极投影（预乘）
@@ -55,7 +57,9 @@ void vertex() {
 		vec3 view = ortho ? INV_VIEW_MATRIX[2].xyz : normalize(cam - middle);
 		vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), view) + vec3(1e-5, 0.0, 0.0));
 		vec3 up = cross(view, right);
-		vec3 offset = (right * VERTEX.x + up * VERTEX.y) * radius * 2.0 * grown;
+		// 接近平视时用按轮廓裁好的八边形，俯视时用整个正方形
+		vec2 corner = abs(view.y) < CARD_TILT ? VERTEX.xy : UV;
+		vec3 offset = (right * corner.x + up * corner.y) * radius * 2.0 * grown;
 
 		// 挑出最接近视线方向的三张照片
 		vec3 d = view * turn;
@@ -66,6 +70,9 @@ void vertex() {
 		vec2 f = grid - cell;
 		vec2 side = f.x > f.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
 		v_weights = vec3(1.0 - max(f.x, f.y), abs(f.x - f.y), min(f.x, f.y));
+		// 比重很小的照片不参与，平视时大多只剩两张，少采样三分之一
+		v_weights = max(v_weights - WEIGHT_FLOOR, 0.0);
+		v_weights /= v_weights.x + v_weights.y + v_weights.z;
 		vec3 from = offset * turn / grown;
 		vec3 ray = ortho ? -view : normalize(middle + offset - cam);
 		ray = ray * turn;
@@ -92,12 +99,18 @@ void fragment() {
 	vec3 at1 = vec3((v_cell.xy + v_cell.zw + v_q01.zw) / FRAMES, v_which.x);
 	vec3 at2 = vec3((v_cell.xy + 1.0 + v_q2) / FRAMES, v_which.x);
 	vec3 w = v_weights * vec3(inside(v_q01.xy), inside(v_q01.zw), inside(v_q2));
-	vec4 s = texture(shot_map, at0) * w.x + texture(shot_map, at1) * w.y + texture(shot_map, at2) * w.z;
+	vec4 s = texture(shot_map, at0) * w.x + texture(shot_map, at1) * w.y;
+	if (v_weights.z > 0.0) {
+		s += texture(shot_map, at2) * w.z;
+	}
 	// 一小片一小片地长出来，斑块大小接近叶簇
 	if (s.a < 0.26 || (v_which.y < 0.999 && textureLod(noise_map, v_q01.xy * 1.7 + v_rnd.xy, 0.0).g * 0.8 + 0.1 >= v_which.y)) {
 		discard;
 	}
-	vec2 q = texture(shot_normal, at0).rg * w.x + texture(shot_normal, at1).rg * w.y + texture(shot_normal, at2).rg * w.z;
+	vec2 q = texture(shot_normal, at0).rg * w.x + texture(shot_normal, at1).rg * w.y;
+	if (v_weights.z > 0.0) {
+		q += texture(shot_normal, at2).rg * w.z;
+	}
 	ALPHA = s.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.28;
 	ALPHA_ANTIALIASING_EDGE = 0.22;

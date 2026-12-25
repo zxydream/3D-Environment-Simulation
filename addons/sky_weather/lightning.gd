@@ -50,6 +50,14 @@ func strike(eye: Vector3, toward: Vector2, away: float, cloud_base: float, bolt:
 	visible = bolt
 
 
+## 提前画一帧不发光的闪电，让显卡把着色器编译好。下一次 advance() 会把它藏起来。
+func prepare() -> void:
+	mesh = _build(Vector3.UP * 1000.0, Vector3.ZERO, 1000.0)
+	(material_override as ShaderMaterial).set_shader_parameter(&"power", 0.0)
+	_bolt = true
+	visible = true
+
+
 func advance(delta: float) -> void:
 	_age += delta
 	level = 0.0

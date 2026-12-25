@@ -30,9 +30,9 @@ const WEATHER_NAMES: PackedStringArray = ["晴", "多云", "阴", "雨", "雷暴
 const WEATHER_FILES: Array[StringName] = [&"clear", &"cloudy", &"overcast", &"rain", &"storm", &"snow", &"fog", &""]
 ## 云图边长、视线步数、光照步数、天空反射边长、雨雪数量、远处雨幕的层数
 const TIERS: Array[Dictionary] = [
-	{map = 512, steps = 28, light = 4, radiance = Sky.RADIANCE_SIZE_64, drops = 0.4, sheets = 1},
-	{map = 768, steps = 40, light = 6, radiance = Sky.RADIANCE_SIZE_128, drops = 0.75, sheets = 2},
-	{map = 1024, steps = 56, light = 6, radiance = Sky.RADIANCE_SIZE_128, drops = 1.0, sheets = 2},
+	{map = 512, steps = 28, light = 4, radiance = Sky.RADIANCE_SIZE_64, drops = 0.4, sheets = 1, shadow = 2048},
+	{map = 768, steps = 40, light = 6, radiance = Sky.RADIANCE_SIZE_128, drops = 0.75, sheets = 2, shadow = 2048},
+	{map = 1024, steps = 56, light = 6, radiance = Sky.RADIANCE_SIZE_128, drops = 1.0, sheets = 2, shadow = 4096},
 ]
 const TILES := 8                 # 云图每边分成几块
 const SLICES := 8                # 画完后分几条抹平采样颗粒
@@ -113,6 +113,8 @@ const VOLUME := preload("textures/cloud_noise.png")
 @export_range(0.0, 1.0, 0.01) var precipitation := 1.0
 ## 雨雪落到地面、屋顶和水面就消失，屋檐下不下雨，地上溅起水花。依靠碰撞体检测。
 @export var collide := true
+## 进入场景后，提前把雨、雪、闪电分几帧准备好，第一次下雨时不会卡一下。用不到雨雪的场景可以关掉，省约 2 MB 显存。
+@export var prepare_effects := true
 @export_flags_3d_physics var collide_layers := 1
 ## 闪电的亮度。对闪光敏感的玩家，应当能在设置里调低它。
 @export_range(0.0, 2.0, 0.01) var lightning_brightness := 1.0
@@ -131,6 +133,9 @@ const VOLUME := preload("textures/cloud_noise.png")
 @export_range(0.0, 2.0, 0.01) var rainbow := 1.0
 ## 自动创建的太阳光，阴影画到多远（米）。越近越清晰、越省；场景很大时可以加大。
 @export_range(10.0, 400.0, 1.0, "or_greater", "suffix:m") var shadow_distance := 45.0: set = _set_shadow_distance
+## 太阳阴影贴图的边长。越大影子边缘越锐利，树多的地方越费。自动 = 低、中画质 2048，高画质 4096。
+## 整个游戏共用一张，运行时会盖过项目设置里的大小，离开场景时还原。
+@export_enum("自动:0", "1024:1024", "2048:2048", "4096:4096", "8192:8192", "沿用项目设置:-1") var shadow_map_size := 0: set = _set_shadow_map_size
 
 @export_group("关联")
 ## 用场景里已有的方向光当太阳和月亮。留空则自动创建一盏。
@@ -193,6 +198,8 @@ var _can_draw := false
 var _compat := false                        # Compatibility 渲染器
 var _own_fog := false                       # 雾的颜色由脚本算，见 fog_color.gd
 var _drops: Precipitation
+var _prepared := 0                         # 雨雪和闪电已经准备到第几步
+var _shadow_map := 0                       # 正在用的阴影贴图边长，0 = 项目设置
 var _bolt: Lightning
 var _next_strike := 4.0
 var _thunder := PackedVector2Array()        # (还有几秒传到, 距离)
@@ -219,9 +226,11 @@ func refresh() -> void:
 	_update_sun()
 	_update_air()
 	_update_light()
-	for i in 2:
-		_tile = 0
-		_draw_tiles(STEPS)
+	_tile = 0
+	_draw_tiles(STEPS)
+	# 画面由前后两张云图混合而成，刚刷新时都用这一张，不必画两遍
+	_map_travel[1] = _map_travel[0]
+	_sky_mat.set_shader_parameter(&"cloud_before", _maps[0])
 	_push_frame()     # 引擎马上要用这些数据重算天空反射
 
 
@@ -334,8 +343,11 @@ func _notification(what: int) -> void:
 			temperature = _air_temperature()
 			add_to_group(&"heat_listener")
 			set_process(true)
+		NOTIFICATION_ENTER_TREE:
+			_apply_shadow_map_size()
 		NOTIFICATION_EXIT_TREE:
 			_cover_surfaces(false)
+			_use_shadow_map(0)
 		NOTIFICATION_PREDELETE:
 			_maps.clear()
 
@@ -396,9 +408,26 @@ func _process(delta: float) -> void:
 		_push_frame()
 		_drops.advance(delta, state.rain, state.snow, get_wind(), precipitation, TIERS[quality].drops, collide and not Engine.is_editor_hint(),
 				Vector3(0.55, 0.66, 0.90) * (_bolt.level * _flash_power() * 0.5), TIERS[quality].sheets)
+		_prepare_effects()
 	_update_light()
 	_tell_listeners()
 	_update_cover(delta)
+
+
+## 每隔几帧准备一样，把建缓冲、编译着色器的开销摊开。
+func _prepare_effects() -> void:
+	const GAP := 6
+	const PARTS := 5
+	if not prepare_effects or _prepared > PARTS * GAP or Engine.is_editor_hint():
+		return
+	if _prepared % GAP == 0:
+		@warning_ignore("integer_division")
+		var part := _prepared / GAP
+		if part < PARTS - 1:
+			_drops.prepare(part)
+		elif part == PARTS - 1 and not _bolt.is_active():
+			_bolt.prepare()
+	_prepared += 1
 
 
 func _physics_process(_delta: float) -> void:
@@ -1040,6 +1069,7 @@ func _set_weather(v: int) -> void:
 
 func _set_quality(v: Quality) -> void:
 	quality = v
+	_apply_shadow_map_size()
 	if _sky:
 		_build_maps()
 		refresh()
@@ -1049,6 +1079,26 @@ func _set_shadow_distance(v: float) -> void:
 	shadow_distance = v
 	if _light and _light != sun_light:
 		_light.directional_shadow_max_distance = v
+
+
+func _set_shadow_map_size(v: int) -> void:
+	shadow_map_size = v
+	_apply_shadow_map_size()
+
+
+func _apply_shadow_map_size() -> void:
+	if is_inside_tree() and not Engine.is_editor_hint():
+		_use_shadow_map(TIERS[quality].shadow if shadow_map_size == 0 else maxi(shadow_map_size, 0))
+
+
+## 太阳阴影贴图是全局的。pixels = 0 时还原成项目设置里的大小。
+func _use_shadow_map(pixels: int) -> void:
+	if pixels == _shadow_map:
+		return
+	_shadow_map = pixels
+	if pixels == 0:
+		pixels = ProjectSettings.get_setting_with_override(&"rendering/lights_and_shadows/directional_shadow/size")
+	RenderingServer.directional_shadow_atlas_set_size(pixels, ProjectSettings.get_setting_with_override(&"rendering/lights_and_shadows/directional_shadow/16_bits"))
 
 
 func _set_day_of_year(v: int) -> void: day_of_year = v

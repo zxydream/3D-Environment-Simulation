@@ -148,7 +148,9 @@ void vertex() {
 	vec2 inside = step(vec2(0.0), fuv) * step(fuv, vec2(1.0));
 	vec4 terrain = textureLod(terrain_map, fuv * terrain_uv.xy + terrain_uv.zw, 0.0);
 	float mask = terrain.g * inside.x * inside.y;
-	mask *= smoothstep(r2.z * 0.6, r2.z * 0.6 + 0.4, textureLod(density_mask, fuv, 0.0).r);
+	float planted = textureLod(density_mask, fuv, 0.0).r;
+	mask *= smoothstep(r2.z * 0.6, r2.z * 0.6 + 0.4, planted);
+	float crowd = smoothstep(0.45, 1.0, terrain.a) * smoothstep(0.1, 0.8, planted);     // 0 = 草丛边上，1 = 草丛深处
 	if (edge_softness > 0.0) {
 		// 越靠近边界，越多的草缩短、消失
 		vec2 border = (0.5 - abs(fuv - 0.5)) * field_size;
@@ -382,8 +384,8 @@ void vertex() {
 		v_snow = snowy * smoothstep(0.10, 0.62, t + (r2.x - 0.5) * 0.5 + snowy * 0.12) * (1.0 - press * 0.8);
 		// 远处只看得到草冠，不再呈现草根的暗色，避免形成一条深色带
 		float far = smoothstep(10.0, 42.0, seen);
-		v_a.x = mix(t, 0.42 + 0.58 * t, far);
-		v_a.z = depth * (1.0 - 0.65 * press) * mix(1.0, 0.3, far);
+		v_a.x = mix(t, 0.42 + 0.58 * t, max(far, 0.6 - 0.6 * crowd));
+		v_a.z = depth * (1.0 - 0.65 * press) * mix(1.0, 0.3, far) * mix(0.25, 1.0, crowd);
 		v_a.w = mix(0.28, 0.62, sat((seen - 2.0) / 14.0));
 		v_b = vec4(tint, dry);
 		v_c.xyz = mat3(VIEW_MATRIX) * side;

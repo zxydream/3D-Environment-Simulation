@@ -891,6 +891,7 @@ func _upload_terrain(grows: PackedByteArray) -> void:
 	if _roofed.size() != _heights.size() or ground_mode != GroundMode.COLLISION:
 		_roofed.resize(_heights.size())
 		_roofed.fill(0)
+	var crowd := _crowd(grows)
 	var data := PackedFloat32Array()
 	data.resize(_heights.size() * 4)
 	for i in _heights.size():
@@ -899,6 +900,7 @@ func _upload_terrain(grows: PackedByteArray) -> void:
 		data[i * 4] = (_heights[i] - lo) / span
 		data[i * 4 + 1] = grows[i]
 		data[i * 4 + 2] = 1.0 - _roofed[i]
+		data[i * 4 + 3] = crowd[i] / 255.0
 	var image := Image.create_from_data(_hm.x, _hm.y, false, Image.FORMAT_RGBAF, data.to_byte_array())
 	image.convert(Image.FORMAT_RGBAH)
 	_terrain_tex = ImageTexture.create_from_image(image)
@@ -906,6 +908,18 @@ func _upload_terrain(grows: PackedByteArray) -> void:
 	_material.set_shader_parameter(&"terrain_map", _terrain_tex)
 	_material.set_shader_parameter(&"terrain_range", Vector2(lo, span))
 	_material.set_shader_parameter(&"terrain_uv", _terrain_uv())
+
+
+## 每个点周围约半米内有多少地方长草（0–255）。草丛边上的草根照得到光，不该和草丛深处一样暗。
+func _crowd(grows: PackedByteArray) -> PackedByteArray:
+	var scaled := grows.duplicate()
+	for i in scaled.size():
+		scaled[i] *= 255
+	var image := Image.create_from_data(_hm.x, _hm.y, false, Image.FORMAT_L8, scaled)
+	var small := (Vector2(_hm) * ground_resolution / 0.5).ceil().clamp(Vector2.ONE * 2.0, Vector2(_hm))
+	image.resize(int(small.x), int(small.y), Image.INTERPOLATE_TRILINEAR)
+	image.resize(_hm.x, _hm.y, Image.INTERPOLATE_BILINEAR)
+	return image.get_data()
 
 
 func _terrain_uv() -> Vector4:
