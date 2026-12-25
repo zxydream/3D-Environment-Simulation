@@ -27,9 +27,11 @@
 | 雪 | 灰白的雪云，近处雪花，远处雪幕 | 约 1 分半盖住地面，气温回到零上后化成水 |
 | 雾 | 低云，百米外看不清 | |
 
-`Auto Change` 大于 0 时，每隔几分钟自动换一种，按常理衔接：晴、多云、阴、雨、雷暴逐级变化，冬天只下雪不下雨。
+`Auto Change` 大于 0 时，每隔几分钟自动换一种，按常理衔接：晴、多云、阴、雨、雷暴逐级变化。各季的机会不同：春天雨多，夏天多雷暴，秋天多晴天和雾；平均气温低于 7℃ 时雨开始变成雪，低于 3℃ 时只下雪。
 
 **气温**由纬度、季节、时刻和天气算出，用 `temperature` 读取，`Temperature Offset` 整体加减几度。下雪时一定降到零下。
+
+**四季**由 `Day Of Year` 决定，南半球自动相反，南北纬 15 度以内一直是夏天。它影响白天长短、太阳高度、气温和天气的机会；草地和树林插件会跟着返青、开花、变黄、落叶。让日期自己走：先让 `Day Length` 大于 0，再把 `Season Days` 设成一季几个游戏日。例如一天 20 分钟、一季 7 天，一年就是 9 个多小时。
 
 **自己的天气**：新建一个 `WeatherPreset` 资源，调好云量、雾、雨雪、风，交给 `set_preset()`。自带的七种在 `presets/` 里，可以复制一份来改。
 
@@ -48,6 +50,7 @@ func _ready():
 	add_to_group("weather_listener")
 
 # 都是 0–1：rain 雨，snow 雪，wetness 地面湿度，puddles 积水，snow_cover 积雪，gust 阵风强弱，daylight 天有多亮
+# season 从 0 到 4：0 初春，1 初夏，2 初秋，3 初冬
 # wind_speed 单位米/秒，wind_direction 单位度，temperature 单位℃
 func _on_weather(w: Dictionary) -> void:
 	$Umbrella.visible = w.rain > 0.1
@@ -64,13 +67,17 @@ sky.jump_to(SkyWeather3D.Weather.SNOW)         # 立刻变成，积雪也直接�
 sky.set_preset(preload("res://my_weather.tres"), 20.0)    # 用 20 秒变成自己的天气
 sky.time_of_day = 18.5                         # 傍晚六点半
 sky.day_length = 20.0                          # 游戏里的一天 = 现实 20 分钟。0 = 时间不走
+sky.set_season(2.5)                            # 深秋。0 初春，1 初夏，2 初秋，3 初冬
+sky.season_days = 7.0                          # 一季 = 7 个游戏日。0 = 日期不变
 sky.strike_lightning(800.0)                    # 800 米外打一道闪
 sky.set_surface(1.0, 0.0)                      # 直接设定地面的湿度和积雪
 sky.is_night()
+sky.get_season()
 sky.get_wind()                                 # 此刻的风，含阵风，米/秒
 
 sky.hour_passed.connect(_on_hour)              # 整点：路灯、商店开关门
 sky.weather_changed.connect(_on_weather_changed)
+sky.season_changed.connect(_on_season)         # 0 春，1 夏，2 秋，3 冬
 ```
 
 **声音**：插件不带声音，信号已经留好。`thundered` 按声速延迟发出，直接播放就能和闪光错开：
@@ -90,7 +97,8 @@ sky.thundered.connect(func(distance: float) -> void:
 | 参数 | 说明 |
 |---|---|
 | Time Of Day / Day Length | 时刻；一天有几分钟 |
-| Day Of Year / Latitude | 日期和纬度，决定白天长短和太阳高度。北纬 67 度以上有极昼极夜 |
+| Day Of Year / Latitude | 日期和纬度，决定四季、白天长短和太阳高度。北纬 67 度以上有极昼极夜 |
+| Season Days | 一个季节有几个游戏日，日期跟着时间自己走。0 = 不走 |
 | North | 转动东南西北，让太阳从想要的方向升起 |
 | Moon Phase | 月相。满月整夜可见，新月的夜里只有星光。时间流逝时自己变化 |
 | Cloud Shadow | 云挡住太阳时，阳光变暗多少 |

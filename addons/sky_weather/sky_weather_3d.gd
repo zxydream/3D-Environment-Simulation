@@ -14,6 +14,8 @@ extends Node3D
 signal weather_changed(weather: Weather)
 ## 过了一个整点。
 signal hour_passed(hour: int)
+## 换季了：0 春，1 夏，2 秋，3 冬。
+signal season_changed(season: int)
 ## 打闪了。distance 是假想的距离（米），visible_bolt 表示看得见闪电，而不只是云里发亮。
 signal lightning_struck(distance: float, visible_bolt: bool)
 ## 雷声传到了，在这里播放音效。distance 越大，声音应该越闷、越轻。
@@ -64,7 +66,7 @@ const VIEW_SHADER := preload("shaders/sky_view.gdshader")
 const TRANSMITTANCE_SHADER := preload("shaders/sky_transmittance.gdshader")
 const SCATTER_SHADER := preload("shaders/sky_scatter.gdshader")
 const COVER_SHADER := preload("shaders/weather_cover.gdshader")
-## 自动换天气时，下一种可能是什么。写几次就有几倍的机会；冬天把雨换成雪
+## 自动换天气时，下一种可能是什么。写几次就有几倍的机会
 const NEXT := {
 	Weather.CLEAR: [Weather.CLOUDY, Weather.CLOUDY, Weather.CLOUDY, Weather.FOG],
 	Weather.CLOUDY: [Weather.CLEAR, Weather.OVERCAST],
@@ -74,6 +76,16 @@ const NEXT := {
 	Weather.SNOW: [Weather.OVERCAST, Weather.CLOUDY],
 	Weather.FOG: [Weather.CLEAR, Weather.CLOUDY],
 	Weather.CUSTOM: [Weather.CLEAR],
+}
+## 各种天气在春、夏、秋、冬出现的机会，在 NEXT 的几个候选之间按它挑选。
+const CHANCES := {
+	Weather.CLEAR: [1.0, 1.3, 1.5, 0.9],
+	Weather.CLOUDY: [1.0, 1.0, 1.0, 1.0],
+	Weather.OVERCAST: [1.1, 0.7, 0.8, 1.4],
+	Weather.RAIN: [1.4, 1.0, 0.8, 1.0],
+	Weather.STORM: [0.6, 2.2, 0.3, 0.1],
+	Weather.SNOW: [1.0, 1.0, 1.0, 1.0],
+	Weather.FOG: [1.0, 0.3, 1.8, 1.2],
 }
 const Precipitation := preload("precipitation.gd")
 const Lightning := preload("lightning.gd")
@@ -88,8 +100,10 @@ const VOLUME := preload("textures/cloud_noise.png")
 @export_range(0.0, 24.0, 0.01, "suffix:时") var time_of_day := 10.0: set = _set_time
 ## 游戏里的一天等于现实中的几分钟。0 = 时间不走。
 @export_range(0.0, 120.0, 0.1, "or_greater", "suffix:分钟") var day_length := 0.0
-## 一年中的第几天，决定白天的长短和太阳的高度：80 春分，172 夏至，266 秋分，355 冬至。
-@export_range(1, 365) var day_of_year := 140: set = _set_day_of_year
+## 一年中的第几天，决定白天的长短、太阳的高度、气温，以及草木的四季：80 春分，172 夏至，266 秋分，355 冬至。
+@export_range(1.0, 365.0, 0.1) var day_of_year := 140.0: set = _set_day_of_year
+## 一个季节有几个游戏日，日期跟着时间自己往前走。0 = 日期不变。要先让 Day Length 大于 0。
+@export_range(0.0, 91.0, 0.1, "or_greater", "suffix:天") var season_days := 0.0
 ## 纬度：0 赤道，35 温带，67 以上有极昼极夜。
 @export_range(-90.0, 90.0, 0.5, "degrees") var latitude := 35.0: set = _set_latitude
 ## 把东南西北整体转一个角度，让太阳从你想要的方向升起。默认 -Z 是北，+X 是东。
@@ -100,7 +114,8 @@ const VOLUME := preload("textures/cloud_noise.png")
 @export_group("天气")
 ## 当前天气。改成另一种时，用 Transition Time 秒平滑过渡。
 @export_enum("晴", "多云", "阴", "雨", "雷暴", "雪", "雾", "自定义") var weather: int = Weather.CLEAR: set = _set_weather
-## 每隔几分钟自动换一种天气，0 = 不自动换。按常理衔接：晴、多云、阴、雨、雷暴逐级变化，冬天只下雪不下雨。
+## 每隔几分钟自动换一种天气，0 = 不自动换。按常理衔接：晴、多云、阴、雨、雷暴逐级变化。
+## 春天雨多，夏天多雷暴，秋天多晴天和雾，天冷时雨会变成雪。
 @export_range(0.0, 60.0, 0.1, "or_greater", "suffix:分钟") var auto_change := 0.0
 ## 天气过渡的时间。
 @export_range(0.0, 120.0, 0.5, "suffix:s") var transition_time := 12.0
@@ -192,6 +207,7 @@ var _seed := 0
 var _data := PackedFloat32Array()
 var _data_tex: ImageTexture
 var _sun_dir := Vector3.UP
+var _season := -1
 var _moon_dir := Vector3.DOWN
 var _view_sun := Vector3.ZERO               # 天空表上次更新时的太阳方向
 var _view_haze := -1.0
@@ -279,20 +295,53 @@ func is_night() -> bool:
 	return _sun_dir.y < -0.05
 
 
+## 现在的季节：0 初春（3 月 1 日），1 初夏，2 初秋，3 初冬，接近 4 时又到初春。2.5 就是秋天过了一半。
+## 南半球相反；赤道附近一年到头都是夏天。
+func get_season() -> float:
+	if absf(latitude) < 15.0:
+		return 1.3
+	return fposmod((day_of_year - 60.0) / 365.0 * 4.0 + (0.0 if latitude >= 0.0 else 2.0), 4.0)
+
+
+## 把日期换到某个季节，数值与 get_season() 相同。
+func set_season(season: float) -> void:
+	day_of_year = 60.0 + fposmod(season - (0.0 if latitude >= 0.0 else 2.0), 4.0) / 4.0 * 365.0
+
+
 ## 是不是冬天（南北半球相反）。
 func is_winter() -> bool:
-	var d := posmod(day_of_year + (0 if latitude >= 0.0 else 183), 365)
-	return d < 65 or d > 330
+	return get_season() >= 3.0
 
 
-## 气温应该是多少度：热带常年炎热，纬度越高四季越分明；午后最热，黎明前最冷；晴天的昼夜温差更大。
-func _air_temperature() -> float:
+## 这个时节的平均气温：热带常年炎热，纬度越高四季越分明。
+func _season_temperature() -> float:
 	var far := absf(latitude)
 	var season := sin(TAU * (day_of_year - 110.0) / 365.0) * (1.0 if latitude >= 0.0 else -1.0)
-	var t := 27.0 - far * 0.42 + far * 0.32 * season
-	t += (2.0 + 3.5 * state.sunlight) * cos(TAU * (time_of_day - 15.0) / 24.0) - 3.0 * state.rain
+	return 27.0 - far * 0.42 + far * 0.32 * season
+
+
+## 气温应该是多少度：午后最热，黎明前最冷；晴天的昼夜温差更大。
+func _air_temperature() -> float:
+	var t := _season_temperature() + (2.0 + 3.5 * state.sunlight) * cos(TAU * (time_of_day - 15.0) / 24.0) - 3.0 * state.rain
 	# 下雪说明来了一股冷空气，不管什么季节都降到零下
 	return lerpf(t, minf(t, -4.0 - 4.0 * state.snow), smoothstep(0.0, 0.25, state.snow)) + temperature_offset
+
+
+## 自动变化时，接下来是什么天气：按常理衔接，再看季节；够冷的话，雨就成了雪。
+func _next_weather() -> Weather:
+	var season := get_season()
+	var next := Weather.CLEAR
+	var total := 0.0
+	for w: Weather in NEXT[weather]:
+		var by: Array = CHANCES[w]
+		# 数值是各季中间的，往前后两季平滑过渡
+		var chance := lerpf(by[int(season + 3.5) % 4], by[int(season + 0.5) % 4], fposmod(season - 0.5, 1.0))
+		total += chance
+		if randf() * total < chance:
+			next = w
+	if next in [Weather.RAIN, Weather.STORM] and randf() < smoothstep(7.0, 3.0, _season_temperature() + temperature_offset):
+		return Weather.SNOW
+	return next
 
 
 ## 天有多亮（0–1）。没有自发光的烟、灰尘用它来调亮度。
@@ -389,13 +438,19 @@ func _process(delta: float) -> void:
 		var hours := delta * 24.0 / (day_length * 60.0)
 		moon_phase = fposmod(moon_phase + hours / 24.0 / 29.53, 1.0)
 		time_of_day = fposmod(time_of_day + hours, 24.0)
+		if season_days > 0.0:
+			day_of_year += hours / 24.0 * 91.25 / season_days
 		if int(before) != int(time_of_day):
 			hour_passed.emit(int(time_of_day))
+	var season := int(get_season())
+	if season != _season:
+		if _season >= 0:
+			season_changed.emit(season)
+		_season = season
 	if auto_change > 0.0 and not Engine.is_editor_hint():
 		_until_change -= delta / 60.0
 		if _until_change <= 0.0:
-			var next: int = (NEXT[weather] as Array).pick_random()
-			weather = Weather.SNOW if next in [Weather.RAIN, Weather.STORM] and is_winter() else next
+			weather = _next_weather()
 	if _progress < 1.0:
 		_progress = minf(_progress + delta / _seconds, 1.0)
 		state.blend(_from, _to, _progress)
@@ -946,6 +1001,7 @@ func _tell_listeners() -> void:
 		rain = state.rain, snow = state.snow, wetness = wetness, puddles = puddles, snow_cover = snow_cover,
 		wind_direction = wind_direction, wind_speed = state.wind, gust = state.gust,
 		temperature = snappedf(temperature, 0.1), daylight = snappedf(_daylight(), 0.02),
+		season = snappedf(get_season(), 0.004),
 	}
 	var count := get_tree().get_node_count_in_group(&"weather_listener")
 	var fresh := count != _listeners    # 刚加进来的节点也要知道现在的天气
@@ -1109,7 +1165,7 @@ func _use_shadow_map(pixels: int) -> void:
 	RenderingServer.directional_shadow_atlas_set_size(pixels, ProjectSettings.get_setting_with_override(&"rendering/lights_and_shadows/directional_shadow/16_bits"))
 
 
-func _set_day_of_year(v: int) -> void: day_of_year = v
+func _set_day_of_year(v: float) -> void: day_of_year = fposmod(v - 1.0, 365.0) + 1.0
 func _set_latitude(v: float) -> void: latitude = v
 func _set_north(v: float) -> void: north = v
 func _set_moon_phase(v: float) -> void: moon_phase = v

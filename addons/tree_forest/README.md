@@ -15,7 +15,7 @@
 
 ## 树种
 
-自带六种，在 `presets/` 里：`broadleaf` 阔叶树、`oak` 橡树、`birch` 白桦、`pine` 松树、`maple` 枫树、`dead` 枯树。`Species` 留空时使用阔叶、白桦、松的混交林；自己填就按每种的 `Weight` 分配。
+自带七种，在 `presets/` 里：`broadleaf` 阔叶树、`oak` 橡树、`birch` 白桦、`pine` 松树、`maple` 枫树、`cherry` 樱花、`dead` 枯树。`Species` 留空时使用阔叶、白桦、松的混交林；自己填就按每种的 `Weight` 分配。
 
 想要新的树：新建一个 `TreeSpecies` 资源，或者复制一份预设来改。常用的几项：
 
@@ -27,6 +27,25 @@
 | Leaf / Leaf Clusters / Cluster Size | 叶形、叶簇数量、每簇大小 |
 | Variants | 生成几棵不同的树，默认 3 |
 | Evergreen | 常绿：秋天不变色，冬天不落叶 |
+| Autumn A / Autumn B | 秋叶的两种颜色，每棵树在中间取一种 |
+| Blossom Ratio / Blossom Color | 春天有多少比例的树开花、花的颜色。阔叶树默认三成，樱花是全部 |
+
+## 四季
+
+场景里有 Sky Weather 时自动跟着它的日期走，不需要设置。没有时自己给 `season`：
+
+| `season` | 日期（北半球） | 样子 |
+|---|---|---|
+| 0 | 3 月 1 日 | 光枝 |
+| 0.2–0.7 | 3 月下旬到 5 月初 | 发芽，嫩绿色，部分树开花，花瓣飘落 |
+| 1–2 | 6 月到 8 月 | 夏天的绿色 |
+| 2.1–2.7 | 9 月中到 11 月初 | 每棵树有早有晚地变黄变红，先变的先落，树叶一片片飘下来 |
+| 3–4 | 12 月到 2 月 | 光枝，常绿树不变 |
+
+- 换季只改材质参数，每帧改也没有开销：远处的树在载入时多拍一套光枝的照片，运行中不用重拍
+- `Autumn`、`Leaf Amount` 在季节之上再加一层：不管哪个季节都能单独把树变红，或者落光
+- `Falling Leaves` 调飘落的叶子和花瓣，0 = 不飘。只有镜头附近 20 棵树上有，合成一次绘制，不是落叶的季节整个隐藏
+- 和 Meadow Grass 一起用时，树下的地面会铺上落叶
 
 ## 常用代码
 
@@ -35,8 +54,8 @@ var forest: TreeField3D = $TreeField3D
 
 forest.style = TreeField3D.Style.TOON        # 写实 / 旷野卡通 / 低多边形
 forest.quality = TreeField3D.Quality.LOW
-forest.autumn = 0.8                          # 0 夏天，1 深秋。可以每帧改
-forest.leaf_amount = 0.0                     # 落光叶子
+forest.season = 2.5                          # 深秋。有天气插件时改它的日期；想单独控制就关掉 follow_season
+forest.leaf_amount = 0.0                     # 落光叶子，不管什么季节
 forest.rebuild()                             # 改了地形后重新撒树
 
 # 砍树
@@ -44,10 +63,9 @@ var i := forest.find_tree(player.global_position, 3.0)
 if i >= 0:
 	forest.remove_tree(i)
 
-# 一片树叶落尽的秋天
-var t := create_tween()
-t.tween_property(forest, "autumn", 1.0, 20.0)
-t.tween_property(forest, "leaf_amount", 0.0, 20.0)
+# 20 秒里从盛夏走到隆冬
+forest.follow_season = false
+create_tween().tween_property(forest, "season", 3.5, 20.0).from(1.5)
 ```
 
 ## 不长树的地方
@@ -99,7 +117,8 @@ Apple M6，Forward+，4×MSAA，按 1080p 的像素量渲染，天气场景，42
 
 - 近处的网格只跟随当前相机。分屏、画中画里的另一个镜头离得远时，看不到近处的树
 - 树冠不挡雨雪，也没有碰撞，只有树干有
-- 秋色、天气、昼夜对远景即时生效；`Leaf Amount` 变化后，远景要等数值停下约 0.3 秒才更新
+- 飘落的叶子落进草里就消失，不会真的堆起来；树下的落叶是草地插件的地面画出来的
+- 低多边形风格没有细枝，冬天只剩粗的枝干
 - 树的投影最远到 `Quality` 对应的距离，且不超过太阳的 `directional_shadow_max_distance`，更远处用地面暗影代替
 - 几乎平视的坡面上，树影会被压成几条深色碎条。草地插件的地面着色器已经处理；换成自己的地面材质时可能会看到
 - 从正上方俯视时，远景面片不如平视准确

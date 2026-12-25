@@ -13,7 +13,11 @@ uniform vec3 translucency_color : source_color = vec3(0.62, 0.78, 0.18);
 uniform float translucency = 0.9;
 uniform vec3 bark_dark : source_color = vec3(0.17, 0.135, 0.105);
 uniform vec3 bark_light : source_color = vec3(0.47, 0.40, 0.33);
+uniform vec3 blossom_color : source_color = vec3(0.95, 0.80, 0.84);
+uniform float blossom_ratio : hint_range(0.0, 1.0) = 0.0;     // 每一百棵里有多少棵会开花
 uniform float autumn : hint_range(0.0, 1.0) = 0.0;
+uniform float spring : hint_range(0.0, 1.0) = 0.0;            // 1 = 刚长出来的嫩叶
+uniform float bloom : hint_range(0.0, 1.0) = 0.0;             // 花开了多少
 uniform float leaf_amount : hint_range(0.0, 1.0) = 1.0;
 uniform float brightness = 1.0;
 uniform sampler2D noise_map : filter_linear_mipmap, repeat_enable, hint_default_white;
@@ -58,6 +62,16 @@ vec4 tree_random(vec3 origin) {
 	return textureLod(noise_map, origin.xz * 0.0373 + 0.5, 0.0);
 }
 
+// 这棵树开了多少花
+float tree_bloom(vec4 rnd) {
+	return bloom > 0.0 ? bloom * step(fract(rnd.r * 5.0 + rnd.b * 9.0), blossom_ratio) : 0.0;
+}
+
+// 这棵树上还有多少叶子（开花时算上花）：每棵树发芽、落叶有早有晚，先变黄的先落
+float tree_foliage(vec4 rnd, float bloomed) {
+	return max(sat(leaf_amount * 1.5 - 0.5 * (1.0 - rnd.g)), bloomed * 0.92);
+}
+
 // 整棵树的弯曲：阵风从上风处一路推过来。返回树顶处的水平位移（米）
 vec2 trunk_bend(vec3 origin, vec4 rnd, float time) {
 	vec2 perp = vec2(-wind_direction.y, wind_direction.x);
@@ -96,18 +110,27 @@ vec3 bark_color(float tone) {
 	return mix(bark_dark, bark_light, tone);
 }
 
-// tone 单片叶子的深浅，rnd 整棵树的差异，ao 藏在树冠里的程度
-vec3 leaf_color(float tone, vec4 rnd, float ao, float cluster, bool is_srgb) {
+// tone 单片叶子的深浅，rnd 整棵树的差异，ao 藏在树冠里的程度，bloomed 这棵树开了多少花
+vec3 leaf_color(float tone, vec4 rnd, float ao, float cluster, float bloomed, bool is_srgb) {
 	float v = sat(tone * 0.62 + (cluster - 0.5) * 0.26 + (rnd.a - 0.5) * 0.35 + (ao - 0.6) * 0.45 + 0.12);
 	vec3 c = mix(to_linear(leaf_dark, is_srgb), to_linear(leaf_light, is_srgb), v);
 	c *= vec3(1.0 + (rnd.r - 0.5) * 0.40, 1.0 + (rnd.r - 0.5) * 0.10, 1.0 - (rnd.r - 0.5) * 0.30);
+	c *= mix(vec3(1.0), vec3(1.50, 1.36, 1.05), spring);       // 嫩叶薄，颜色浅而偏黄
 	if (autumn > 0.0) {
 		// 每棵树变色有早有晚，同一棵树上也是外层先变
 		float turned = smoothstep(0.0, 0.35, autumn * 1.6 - rnd.g * 0.75 - (1.0 - ao) * 0.25 - cluster * 0.15);
 		vec3 warm = mix(to_linear(autumn_a, is_srgb), to_linear(autumn_b, is_srgb), sat(rnd.b * 1.3 - 0.25 + (cluster - 0.5) * 0.5));
-		c = mix(c, warm * (0.45 + 0.75 * v), turned);
+		c = mix(c, warm * (0.42 + 0.68 * v), turned);
+	}
+	if (bloomed > 0.0) {
+		c = mix(c, to_linear(blossom_color, is_srgb) * (0.60 + 0.60 * v), smoothstep(0.0, 0.3, bloomed * 1.3 - cluster));
 	}
 	return c * brightness;
+}
+
+// 透过叶子的光是什么颜色
+vec3 leaf_through(vec3 c, float bloomed, bool is_srgb) {
+	return mix(to_linear(translucency_color, is_srgb) * mix(vec3(1.0), c * 4.0, sat(autumn)), c * 1.2, bloomed);
 }
 
 // 朝上、露在外面的地方先积雪

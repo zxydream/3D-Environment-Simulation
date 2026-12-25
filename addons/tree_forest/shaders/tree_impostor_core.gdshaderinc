@@ -1,5 +1,6 @@
 // 远景：每棵树只有一个朝向镜头的面片，画面来自预先从 6×6 个方向拍好的贴图（半球八面体排列）。
 // 贴图里存的是深浅、遮蔽和法线，不是最终颜色，所以昼夜、四季、雨雪不需要重新拍。
+// 会落叶的树另有一套光枝的照片：叶子一团一团地换成树枝。冬天只读光枝这一套，比夏天还省。
 #include "tree_common.gdshaderinc"
 
 #define FRAMES 6.0
@@ -8,11 +9,13 @@
 
 uniform sampler2DArray shot_map : filter_linear_mipmap, repeat_disable;       // R 深浅 G 是不是叶子 B 遮蔽 A 覆盖率（预乘）
 uniform sampler2DArray shot_normal : filter_linear_mipmap, repeat_disable;    // RG 法线的球极投影（预乘）
+uniform sampler2DArray shot_bare : filter_linear_mipmap, repeat_disable;      // 光枝：R 深浅 G 覆盖率（预乘）
+uniform bool has_bare = false;
 uniform float radius = 5.0;           // 包住整棵树的球
 uniform vec3 shadow_tint : source_color = vec3(0.42, 0.50, 0.66);
 
 varying vec4 v_light;                 // 只在 fragment 里写
-varying flat float v_real;
+varying flat vec3 v_state;            // 真实阴影的比重，剩多少叶子，开了多少花
 varying flat vec4 v_rnd;
 varying flat vec3 v_weights;
 varying flat vec3 v_which;            // 树的变体，出现程度，随机色调
@@ -90,7 +93,8 @@ void vertex() {
 		NORMAL = vec3(0.0, 0.0, 1.0);
 		v_which = vec3(INSTANCE_CUSTOM.x, shown, INSTANCE_CUSTOM.y);
 		v_turn = vec4(turn[0].x, turn[0].z, turn[2].x, turn[2].z);
-		v_real = 1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist);
+		float bloomed = tree_bloom(v_rnd);
+		v_state = vec3(1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist), tree_foliage(v_rnd, bloomed), bloomed);
 	}
 }
 
@@ -99,55 +103,86 @@ void fragment() {
 	vec3 at1 = vec3((v_cell.xy + v_cell.zw + v_q01.zw) / FRAMES, v_which.x);
 	vec3 at2 = vec3((v_cell.xy + 1.0 + v_q2) / FRAMES, v_which.x);
 	vec3 w = v_weights * vec3(inside(v_q01.xy), inside(v_q01.zw), inside(v_q2));
-	vec4 s = texture(shot_map, at0) * w.x + texture(shot_map, at1) * w.y;
-	if (v_weights.z > 0.0) {
-		s += texture(shot_map, at2) * w.z;
+	vec4 s = vec4(0.0);
+	if (v_state.y > 0.0) {
+		s = texture(shot_map, at0) * w.x + texture(shot_map, at1) * w.y;
+		if (v_weights.z > 0.0) {
+			s += texture(shot_map, at2) * w.z;
+		}
+	}
+	float cover = s.a;
+	float leafy = sat(s.g / max(s.a, 1e-3));
+	float grain = 0.0;
+	float burn = -1.0;
+	float fallen = 0.0;                  // 这一小片叶子落了没有
+	if (v_burn.x > 0.0) {
+		grain = textureLod(noise_map, v_q01.xy * 2.3 + v_rnd.zw, 0.0).g;
+		burn = v_burn.x - v_burn.y * 5.0 - grain * 3.0;
+		fallen = step(3.5, burn) * step(0.5, leafy);
+	}
+	if (v_state.y < 1.0) {
+		// 树冠前后有好几层叶子，落掉一半时，看上去大部分还遮着
+		float clump = textureLod(noise_map, v_q01.xy * 2.1 + v_rnd.yz, 0.0).b;
+		fallen = v_state.y > 0.0 ? max(fallen, leafy * smoothstep(-0.05, 0.05, clump - sqrt(v_state.y) * 1.1 + 0.05)) : 1.0;
+	}
+	if (has_bare && (v_state.y < 1.0 || v_burn.x > 0.0)) {
+		vec2 b = texture(shot_bare, at0).rg * w.x + texture(shot_bare, at1).rg * w.y;
+		if (v_weights.z > 0.0) {
+			b += texture(shot_bare, at2).rg * w.z;
+		}
+		// 细枝在远处不到一个像素宽：按疏密画成一小撮一小撮的，既不会整片消失，也不会糊成一团
+		float tuft = textureLod(noise_map, v_q01.xy * 5.3 + v_rnd.xz, 0.0).g - 0.5;
+		float thick = sat((b.g * (1.35 + tuft * 1.6) - 0.46) * 3.0 + 0.46);      // 边缘收紧，各种渲染器的粗细才一致
+		b *= thick / max(b.g, 1e-3);
+		s = mix(s, vec4(b.r, 0.0, b.g * 0.85, b.g), fallen);
+	} else {
+		s *= 1.0 - fallen;
 	}
 	// 一小片一小片地长出来，斑块大小接近叶簇
 	if (s.a < 0.26 || (v_which.y < 0.999 && textureLod(noise_map, v_q01.xy * 1.7 + v_rnd.xy, 0.0).g * 0.8 + 0.1 >= v_which.y)) {
 		discard;
 	}
-	vec2 q = texture(shot_normal, at0).rg * w.x + texture(shot_normal, at1).rg * w.y;
-	if (v_weights.z > 0.0) {
-		q += texture(shot_normal, at2).rg * w.z;
+	// 光枝没有拍法线：一根根圆枝条受光很平均，当作朝着镜头、略微朝上
+	vec3 n = normalize(INV_VIEW_MATRIX[2].xyz * 0.6 + vec3(0.0, 0.7, 0.0));
+	if (v_state.y > 0.0) {
+		vec2 q = texture(shot_normal, at0).rg * w.x + texture(shot_normal, at1).rg * w.y;
+		if (v_weights.z > 0.0) {
+			q += texture(shot_normal, at2).rg * w.z;
+		}
+		q = (q / max(cover, 1e-3) * 2.0 - 1.0) * 1.8;
+		float qq = dot(q, q);
+		vec3 m = vec3(2.0 * q.x, 1.0 - qq, 2.0 * q.y) / (1.0 + qq);       // 球极投影：两个通道就能存下朝下的面，插值也平滑
+		m = normalize(vec3(m.x * v_turn.x + m.z * v_turn.z, m.y, m.x * v_turn.y + m.z * v_turn.w));
+		n = normalize(mix(m, n, fallen));
 	}
 	ALPHA = s.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.28;
 	ALPHA_ANTIALIASING_EDGE = 0.22;
 	ALPHA_TEXTURE_COORDINATE = vec2(0.0);
 	s.rgb /= s.a;
-	q = (q / s.a * 2.0 - 1.0) * 1.8;
-	float qq = dot(q, q);
-	vec3 n = vec3(2.0 * q.x, 1.0 - qq, 2.0 * q.y) / (1.0 + qq);       // 球极投影：两个通道就能存下朝下的面，插值也平滑
-	n = normalize(vec3(n.x * v_turn.x + n.z * v_turn.z, n.y, n.x * v_turn.y + n.z * v_turn.w));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
-	float leafy = sat(s.g);
+	leafy = sat(s.g);
 	float char = 0.0;
 	if (v_burn.x > 0.0) {
-		float grain = textureLod(noise_map, v_q01.xy * 2.3 + v_rnd.zw, 0.0).g;
-		float t = v_burn.x - v_burn.y * 5.0 - grain * 3.0;
-		if (leafy > 0.5 && t > 3.5) {
-			discard;
-		}
-		char = smoothstep(0.0, mix(6.0, 2.2, leafy), t);
-		EMISSION = from_linear(mix(ember_glow(t, grain), vec3(0.95, 0.20, 0.018) * (smoothstep(0.3, 1.3, t) * smoothstep(0.30, 0.75, grain)), leafy), OUTPUT_IS_SRGB);
+		char = smoothstep(0.0, mix(6.0, 2.2, leafy), burn);
+		EMISSION = from_linear(mix(ember_glow(burn, grain), vec3(0.95, 0.20, 0.018) * (smoothstep(0.3, 1.3, burn) * smoothstep(0.30, 0.75, grain)), leafy), OUTPUT_IS_SRGB);
 	}
 	float ao = sat(s.b);
 #ifdef LOOK_TOON
 	float tone = floor(sat(s.r * 0.35 + 0.25 + sat(n.y * 0.5 + 0.5) * 0.5) * 4.0 + 0.5) / 4.0;
-	vec3 c = leaf_color(tone, v_rnd, mix(ao, 0.8, 0.6), 0.5, OUTPUT_IS_SRGB) * 1.25;
+	vec3 c = leaf_color(tone, v_rnd, mix(ao, 0.8, 0.6), 0.5, v_state.z, OUTPUT_IS_SRGB) * 1.25;
 #elif defined(LOOK_LOW_POLY)
-	vec3 c = leaf_color(0.35 + 0.3 * sat(n.y), v_rnd, ao, 0.5, OUTPUT_IS_SRGB) * 1.15;
+	vec3 c = leaf_color(0.35 + 0.3 * sat(n.y), v_rnd, ao, 0.5, v_state.z, OUTPUT_IS_SRGB) * 1.15;
 #else
-	vec3 c = leaf_color(s.r, v_rnd, ao, 0.5, OUTPUT_IS_SRGB) * 0.91;
+	vec3 c = leaf_color(s.r, v_rnd, ao, 0.5, v_state.z, OUTPUT_IS_SRGB) * 0.91;
 #endif
 	c = mix(mix(to_linear(bark_dark, OUTPUT_IS_SRGB), to_linear(bark_light, OUTPUT_IS_SRGB), s.r) * mix(0.85, 1.12, v_rnd.g) * brightness, c, leafy);
 	c *= mix(vec3(1.0), vec3(0.64, 0.68, 0.60), wetness);
 	c = mix(c, vec3(0.022, 0.018, 0.015), char);
-	float snow = (1.0 - char * leafy) * snow_on(n - vec3(0.0, 0.40 * (1.0 - leafy), 0.0), ao, sat(s.r * 0.7 + 0.15));
+	float snow = (1.0 - char * leafy) * mix(0.55, 1.0, leafy) * snow_on(n - vec3(0.0, 0.40 * (1.0 - leafy), 0.0), ao, sat(s.r * 0.7 + 0.15));
 	ALBEDO = from_linear(mix(c, snow_color(OUTPUT_IS_SRGB), snow), OUTPUT_IS_SRGB);
-	v_light = vec4(ao, v_real, leafy, snow);
-	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * mix(vec3(1.0), c * 4.0, sat(autumn)) * (translucency * mix(0.25, 1.0, ao) * 0.8 * leafy * (1.0 - snow) * (1.0 - char));
+	v_light = vec4(ao, v_state.x, leafy, snow);
+	BACKLIGHT = leaf_through(c, v_state.z, OUTPUT_IS_SRGB) * (translucency * mix(0.25, 1.0, ao) * 0.8 * leafy * (1.0 - snow) * (1.0 - char));
 	ROUGHNESS = mix(mix(0.7, 0.4, wetness), 0.9, snow);
 	SPECULAR = mix(0.14, 0.5, wetness) * ao;
 	AO = mix(0.30, 1.0, ao) * 0.9;

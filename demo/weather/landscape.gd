@@ -18,6 +18,7 @@ var _axis := PackedFloat32Array()
 var _curve: Curve3D
 var _low := FastNoiseLite.new()     # 山坡
 var _fine := FastNoiseLite.new()    # 小起伏
+var _season := -1.0
 
 
 func _ready() -> void:
@@ -56,10 +57,26 @@ func _shape_at(x: float, z: float) -> Vector2:
 	return Vector2(lerpf(c.y, x * FALL, smoothstep(8.0, 60.0, u)) + above, above)
 
 
-## 天气插件每次有变化都会调用：远山跟着变湿、积雪。
+## 天气插件每次有变化都会调用：远山跟着变湿、积雪，草坡和树林跟着四季换颜色。
 func _on_weather(weather: Dictionary) -> void:
+	_tint_mountains(weather.get("season", 1.0))
 	for key: StringName in [&"wetness", &"snow_cover"]:
 		(mountain_material as ShaderMaterial).set_shader_parameter(key, weather.get(key, 0.0))
+
+
+func _tint_mountains(season: float) -> void:
+	if absf(season - _season) < 0.01:
+		return
+	_season = season
+	var mountain := mountain_material as ShaderMaterial
+	mountain.set_shader_parameter(&"grass_color", Color(0.30, 0.38, 0.15).lerp(Color(0.45, 0.38, 0.23), GrassProfile.season_dormancy(season)))
+	# 远处的树林一半是松树：秋天只有另一半变黄，叶子落光后露出灰褐色的枝条
+	var golden := smoothstep(2.1, 2.6, season) * (1.0 - smoothstep(2.75, 3.05, season))
+	var bare := smoothstep(2.6, 3.0, season) if season >= 2.0 else 1.0 - smoothstep(0.2, 0.7, season)
+	mountain.set_shader_parameter(&"forest_color", Color(0.13, 0.19, 0.10).lerp(Color(0.21, 0.19, 0.15), bare * 0.7).lerp(Color(0.42, 0.27, 0.09), golden * 0.7))
+	# 冬天雪线降到半山腰，夏天只剩山顶
+	var cold := smoothstep(2.5, 3.3, season) if season >= 2.0 else 1.0 - smoothstep(0.0, 0.8, season)
+	mountain.set_shader_parameter(&"snow_line", lerpf(430.0, 270.0, cold))
 
 
 func height_at(x: float, z: float) -> float:

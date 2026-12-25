@@ -222,7 +222,7 @@ func _look_around(here: Vector3) -> void:
 	var trees := 0.0
 	for field in get_tree().get_nodes_in_group(&"tree_field"):
 		if field.is_visible_in_tree() and field.has_method(&"get_trees_near"):
-			trees += field.get_trees_near(here, 28.0).size() * float(field.get(&"leaf_amount"))
+			trees += field.get_trees_near(here, 28.0).size() * (field.get_leaf_amount() if field.has_method(&"get_leaf_amount") else 1.0)
 	var grass := 0.0
 	for field in get_tree().get_nodes_in_group(&"grass_field"):
 		if field.is_visible_in_tree() and field.has_method(&"get_fuel_at"):

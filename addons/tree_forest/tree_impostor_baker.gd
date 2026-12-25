@@ -16,18 +16,20 @@ static func frame_direction(x: int, y: int) -> Vector3:
 	return Vector3(p.x, 1.0 - absf(p.x) - absf(p.y), p.y).normalized()
 
 
-## meshes 是各个变体的网格。params 是拍照着色器的参数。返回 [深浅遮蔽, 法线, 裁好的面片]；场景中途退出时返回空数组。
-static func bake(host: Node, meshes: Array[ArrayMesh], params: Dictionary, frame_px: int, radius: float, center_y: float) -> Array[Resource]:
+## meshes 是各个变体的网格。params 是拍照着色器的参数。bare 表示会落叶：多拍一套光枝。
+## 返回 [深浅遮蔽, 法线, 裁好的面片, 光枝]；场景中途退出时返回空数组。
+static func bake(host: Node, meshes: Array[ArrayMesh], params: Dictionary, frame_px: int, radius: float, center_y: float, bare := false) -> Array[Resource]:
 	var shots: Array[SubViewport] = []
 	var px := frame_px * FRAMES
+	var passes := 3 if bare else 2
 	for mesh in meshes:
-		for pass_id in 2:
-			var view := _stage(mesh, params, px * 2, radius, center_y, pass_id == 1)
+		for pass_id in passes:
+			var view := _stage(mesh, params, px * 2, radius, center_y, pass_id)
 			host.add_child(view, false, Node.INTERNAL_MODE_BACK)
 			shots.append(view)
 	await RenderingServer.frame_post_draw
 	await RenderingServer.frame_post_draw
-	var layers: Array[Array] = [[], []]
+	var layers: Array[Array] = [[], [], []]
 	var outlines: Array[PackedVector2Array] = []
 	outlines.resize(FRAMES * FRAMES)
 	for i in shots.size():
@@ -40,21 +42,24 @@ static func bake(host: Node, meshes: Array[ArrayMesh], params: Dictionary, frame
 		# 拍照时背景是 0，缩小求平均后正好是预乘的颜色和覆盖率：树叶再细，远处也不会变稀或发黑
 		image.convert(Image.FORMAT_RGBA8)
 		image.shrink_x2()
-		if i % 2 == 1:
+		if i % passes > 0:
 			image.convert(Image.FORMAT_RG8)
 		else:
 			_trace(image, outlines)
 		image.generate_mipmaps()
-		layers[i % 2].append(image)
+		layers[i % passes].append(image)
 	var out: Array[Resource] = []
 	for list in layers:
+		if list.is_empty():
+			out.append(null)
+			continue
 		var images: Array[Image] = []
 		images.assign(list)
 		var tex := Texture2DArray.new()
 		if tex.create_from_images(images) != OK:
 			return []
 		out.append(tex)
-	out.append(_card(outlines))
+	out.insert(2, _card(outlines))
 	return out
 
 
@@ -146,7 +151,7 @@ static func _card(outlines: Array[PackedVector2Array]) -> ArrayMesh:
 	return mesh
 
 
-static func _stage(mesh: ArrayMesh, params: Dictionary, px: int, radius: float, center_y: float, normals: bool) -> SubViewport:
+static func _stage(mesh: ArrayMesh, params: Dictionary, px: int, radius: float, center_y: float, pass_id: int) -> SubViewport:
 	var view := SubViewport.new()
 	view.size = Vector2i(px, px)
 	view.own_world_3d = true
@@ -177,7 +182,7 @@ static func _stage(mesh: ArrayMesh, params: Dictionary, px: int, radius: float, 
 		for key: StringName in params:
 			m.set_shader_parameter(key, params[key])
 		m.set_shader_parameter(&"is_leaf", s == 1)
-		m.set_shader_parameter(&"write_normal", normals)
+		m.set_shader_parameter(&"mode", pass_id)
 		materials.append(m)
 	for y in FRAMES:
 		for x in FRAMES:

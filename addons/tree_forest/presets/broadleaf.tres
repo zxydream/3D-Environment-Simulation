@@ -10,3 +10,4 @@ leaf_clusters = 700
 cluster_size = 1.12
 branches = 19
 crown_radius = 3.4
+blossom_ratio = 0.3
