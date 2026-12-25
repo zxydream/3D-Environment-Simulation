@@ -408,25 +408,28 @@ func _process(delta: float) -> void:
 		_push_frame()
 		_drops.advance(delta, state.rain, state.snow, get_wind(), precipitation, TIERS[quality].drops, collide and not Engine.is_editor_hint(),
 				Vector3(0.55, 0.66, 0.90) * (_bolt.level * _flash_power() * 0.5), TIERS[quality].sheets)
-		_prepare_effects()
 	_update_light()
 	_tell_listeners()
 	_update_cover(delta)
+	if _can_draw:
+		_prepare_effects()
 
 
 ## 每隔几帧准备一样，把建缓冲、编译着色器的开销摊开。
 func _prepare_effects() -> void:
 	const GAP := 6
-	const PARTS := 5
+	const PARTS := 6
 	if not prepare_effects or _prepared > PARTS * GAP or Engine.is_editor_hint():
 		return
 	if _prepared % GAP == 0:
 		@warning_ignore("integer_division")
 		var part := _prepared / GAP
-		if part < PARTS - 1:
+		if part < 4:
 			_drops.prepare(part)
-		elif part == PARTS - 1 and not _bolt.is_active():
+		elif part == 4 and not _bolt.is_active():
 			_bolt.prepare()
+		elif part == 5 and not _covering:
+			_cover_surfaces(true)      # 这时又干又没有雪，蒙上也看不见；下一帧 _update_cover() 会摘掉
 	_prepared += 1
 
 

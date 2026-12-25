@@ -877,10 +877,15 @@ func _upload_terrain(grows: PackedByteArray) -> void:
 	_grows = grows
 	var lo := INF
 	var hi := -INF
+	var drop := tan(deg_to_rad(minf(max_slope, 89.9))) * maxf(size.x / (_hm.x - 1), size.y / (_hm.y - 1)) + 0.05
 	for i in _heights.size():
 		if grows[i]:
 			lo = minf(lo, _heights[i])
 			hi = maxf(hi, _heights[i])
+			# 边界上的草按相邻两点插值，隔壁不长草的斜坡也要保留真实高度，否则岸边的草会浮起来
+			for j: int in [i - 1, i + 1, i - _hm.x, i + _hm.x]:
+				if j >= 0 and j < _heights.size() and _heights[j] < lo and _heights[j] > _heights[i] - drop:
+					lo = _heights[j]
 	_no_ground = lo > hi
 	update_configuration_warnings()
 	update_gizmos()

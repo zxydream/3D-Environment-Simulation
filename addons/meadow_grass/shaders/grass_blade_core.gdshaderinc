@@ -147,7 +147,8 @@ void vertex() {
 	vec2 fuv = (world_to_field * vec4(root, 1.0)).xz / field_size + 0.5;
 	vec2 inside = step(vec2(0.0), fuv) * step(fuv, vec2(1.0));
 	vec4 terrain = textureLod(terrain_map, fuv * terrain_uv.xy + terrain_uv.zw, 0.0);
-	float mask = terrain.g * inside.x * inside.y;
+	// 长草区的边界：草逐渐变稀，而不是一律缩短，否则石滩上会剩下一截截草尖
+	float mask = smoothstep(r2.z * 0.7, r2.z * 0.7 + 0.3, terrain.g) * inside.x * inside.y;
 	float planted = textureLod(density_mask, fuv, 0.0).r;
 	mask *= smoothstep(r2.z * 0.6, r2.z * 0.6 + 0.4, planted);
 	float crowd = smoothstep(0.45, 1.0, terrain.a) * smoothstep(0.1, 0.8, planted);     // 0 = 草丛边上，1 = 草丛深处
