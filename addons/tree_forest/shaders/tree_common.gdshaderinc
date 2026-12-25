@@ -106,6 +106,9 @@ vec3 ember_glow(float t, float grain) {
 	return vec3(2.0, 0.40, 0.04) * (smoothstep(0.0, 1.5, t) * (1.0 - smoothstep(6.0, 20.0, t)) * smoothstep(0.55, 0.80, grain));
 }
 
+const float TWIG_TONE = 0.30;                          // 细枝的深浅，tree_shot 里用同一个值
+const vec3 TWIG_TINT = vec3(1.06, 1.00, 0.84);         // 细枝比树干偏暖，否则在蓝天下白桦的枝头会发紫
+
 vec3 bark_color(float tone) {
 	return mix(bark_dark, bark_light, tone);
 }

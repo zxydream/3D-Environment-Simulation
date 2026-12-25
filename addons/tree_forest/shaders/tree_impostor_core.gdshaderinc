@@ -145,7 +145,7 @@ void fragment() {
 			float tufts = clamp(floor(v_which.w - 6.0 + v_rnd.g), -3.0, 3.0);
 			float tuft = textureLod(noise_map, v_q01.xy * exp2(tufts) + v_rnd.xz, max(8.5 + tufts - v_which.w, 0.0)).g - 0.5;
 			float gone = smoothstep(0.5, 3.5, burn);      // 着火以后细枝先烧光，只剩粗的枝干
-			float thick = sat((b.g * sqrt(b.g) - 0.5 + tuft * min((1.0 - b.g) * 4.0, 1.0) * (1.0 - gone) - 0.3 * gone) * 3.0 + 0.5);      // 边缘收紧，各种渲染器的粗细才一致
+			float thick = sat((pow(b.g, 1.35) - 0.5 + tuft * min((1.0 - b.g) * 4.0, 1.0) * (1.0 - gone) - 0.3 * gone) * 3.0 + 0.5);      // 边缘收紧，各种渲染器的粗细才一致
 			b *= thick / b.g;
 		}
 		s = mix(s, vec4(b.r, 0.0, b.g * 0.85, b.g), fallen);
@@ -190,7 +190,7 @@ void fragment() {
 #else
 	vec3 c = leaf_color(s.r, v_rnd, ao, 0.5, bloomed, OUTPUT_IS_SRGB) * 0.91;
 #endif
-	c = mix(mix(to_linear(bark_dark, OUTPUT_IS_SRGB), to_linear(bark_light, OUTPUT_IS_SRGB), s.r) * mix(0.85, 1.12, v_rnd.g) * brightness, c, leafy);
+	c = mix(mix(to_linear(bark_dark, OUTPUT_IS_SRGB), to_linear(bark_light, OUTPUT_IS_SRGB), s.r) * mix(vec3(1.0), TWIG_TINT, fallen * sat(1.6 - s.r * 2.0)) * mix(0.85, 1.12, v_rnd.g) * brightness, c, leafy);
 	c *= mix(vec3(1.0), vec3(0.64, 0.68, 0.60), wetness);
 	c = mix(c, vec3(0.022, 0.018, 0.015), char);
 	float snow = (1.0 - char * leafy) * mix(0.55, 1.0, leafy) * snow_on(n - vec3(0.0, 0.40 * (1.0 - leafy), 0.0), ao, sat(s.r * 0.7 + 0.15));

@@ -152,7 +152,7 @@ void fragment() {
 	c *= 1.0 + 0.10 * v_misc.y;
 #endif
 	if (leaf_amount < 1.0) {
-		c = mix(mix(to_linear(bark_dark, OUTPUT_IS_SRGB), to_linear(bark_light, OUTPUT_IS_SRGB), 0.22) * brightness, c, leafy);
+		c = mix(mix(to_linear(bark_dark, OUTPUT_IS_SRGB), to_linear(bark_light, OUTPUT_IS_SRGB), TWIG_TONE) * TWIG_TINT * brightness, c, leafy);
 	}
 	c *= mix(vec3(1.0), vec3(0.66, 0.72, 0.62), wetness);
 	float char = smoothstep(0.0, 2.2, v_burn);

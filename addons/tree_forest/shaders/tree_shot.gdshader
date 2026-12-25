@@ -30,7 +30,7 @@ void fragment() {
 		if (texture(twig_map, UV).r < 0.28) {
 			discard;
 		}
-		c = vec3(0.22, 1.0, 0.0);
+		c = vec3(0.30, 1.0, 0.0);      // 与 tree_common 的 TWIG_TONE 相同
 	} else if (is_leaf) {
 		vec4 t = solid ? vec4(0.5, 0.5, 1.0, 1.0) : texture(leaf_map, UV);
 		if (t.a < 0.5) {
