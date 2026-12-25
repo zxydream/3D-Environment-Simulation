@@ -61,6 +61,7 @@ uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 varying vec3 v_world;
 varying vec3 v_normal;
 varying vec2 v_field;
+varying vec2 v_lit;      // 只在 fragment 里写：影子变淡多少，正对时的反射率
 
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -90,6 +91,13 @@ float snow_at(float noise, float up) {
 float drifts(vec2 p, float detail, float dist) {
 	float big = texture(noise_map, p * 0.0137 + 0.13).a * 0.55 + texture(noise_map, p.yx * 0.0431 + 0.57).a * 0.45;
 	return sat(mix(detail, 0.5, smoothstep(8.0, 70.0, dist)) * 0.5 + (big - 0.5) * 0.9 + 0.25);
+}
+
+// 几乎贴着地面看过去时，看到的是一层层草尖，影子落在草缝里，被挡住大半。
+// 不这样处理，远处的树影会被压成几条锯齿状的黑带
+float shadow_lift(vec3 n, vec3 view, mat4 to_world, float dist) {
+	float facing = dot(n, (to_world * vec4(view, 0.0)).xyz);
+	return 0.85 * smoothstep(0.12, 0.03, facing) * smoothstep(5.0, 16.0, dist);
 }
 
 void fragment() {
@@ -129,6 +137,7 @@ void fragment() {
 		ALBEDO = from_linear(surface, OUTPUT_IS_SRGB);
 		vec3 normal = look == 2 ? normalize(cross(dFdx(VERTEX), dFdy(VERTEX)) + vec3(0.0, 0.0, 1e-9)) : normalize((VIEW_MATRIX * vec4(gn, 0.0)).xyz);
 		normal *= dot(normal, VIEW) < 0.0 ? -1.0 : 1.0;
+		v_lit = vec2(shadow_lift(gn, VIEW, INV_VIEW_MATRIX, dist), 0.0);
 		if (look == 2) {
 			// 地形起伏通常很缓，放大每个面的倾斜，折面才看得出来
 			vec3 up = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
@@ -231,7 +240,27 @@ void fragment() {
 		ALBEDO = from_linear(albedo * (1.0 - shade * 0.25), OUTPUT_IS_SRGB);
 		ROUGHNESS = rough;
 		SPECULAR = shine;
+		v_lit = vec2(shadow_lift(gn, VIEW, INV_VIEW_MATRIX, dist), 0.16 * shine * shine);
 		AO = 1.0 - shade;
 		AO_LIGHT_AFFECT = 0.7;
+	}
+}
+
+// 与引擎默认的光照相同，只多了一步：平视时影子变淡
+void light() {
+	float ndl = dot(NORMAL, LIGHT);
+	if (ndl > 0.0) {
+		float lit = LIGHT_IS_DIRECTIONAL ? mix(ATTENUATION, 1.0, v_lit.x) : ATTENUATION;
+		DIFFUSE_LIGHT += LIGHT_COLOR * (ndl * lit / PI);
+		if (v_lit.y > 0.0) {
+			vec3 h = normalize(VIEW + LIGHT);
+			float a = ROUGHNESS * ROUGHNESS;
+			float ndv = max(dot(NORMAL, VIEW), 1e-4);
+			float ndh = sat(dot(NORMAL, h));
+			float d = ndh * ndh * (a * a - 1.0) + 1.0;
+			float spread = a * a / max(PI * d * d, 1e-7);
+			float fresnel = v_lit.y + (sat(50.0 * v_lit.y) - v_lit.y) * pow(1.0 - sat(dot(LIGHT, h)), 5.0);
+			SPECULAR_LIGHT += LIGHT_COLOR * (ndl * ATTENUATION * SPECULAR_AMOUNT * fresnel * spread * 0.5 / max(mix(2.0 * ndl * ndv, ndl + ndv, a), 1e-4));
+		}
 	}
 }

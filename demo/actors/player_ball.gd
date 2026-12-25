@@ -4,6 +4,8 @@ extends RigidBody3D
 @export var torque := 5.5
 @export var push := 5.0
 @export var jump_speed := 4.3
+## 草地的滚动阻力（米/秒²）。没人推时，小球在约 18° 以内的坡上会停住；更陡的坡照样滚下去。
+@export var rolling_drag := 2.2
 @export var field: GrassField3D
 
 var _spawn := Transform3D.IDENTITY
@@ -53,7 +55,25 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		var impact := -_last_velocity.y
 		field.add_shockwave(state.transform.origin, 0.9 + impact * 0.32, clampf(impact * 0.17, 0.2, 1.0))
 		_cooldown = 0.25
+	if _grounded and not is_steered():
+		_roll_to_rest(state)
 	_last_velocity = state.linear_velocity
+
+
+## 完美的球在再缓的坡上也会一直往下滚。真实的草地会压陷，把球拖住，物理引擎不算这个，要自己加。
+func _roll_to_rest(state: PhysicsDirectBodyState3D) -> void:
+	var speed := state.linear_velocity.length()
+	var normal := state.get_contact_local_normal(0)
+	# 坡越陡，压在地上的力越小，重力沿坡的分量越大
+	var pull := -state.total_gravity.dot(normal)
+	var keep := maxf(speed - rolling_drag * pull / 9.8 * state.step, 0.0) / maxf(speed, 1e-4)
+	state.linear_velocity *= keep
+	state.angular_velocity *= keep
+	if keep <= 0.0:
+		# 停住以后，阻力正好抵消重力沿坡往下的分量（引擎在这之后才加上重力）
+		var along := state.total_gravity - normal * state.total_gravity.dot(normal)
+		if along.length() * 5.0 / 7.0 < rolling_drag * pull / 9.8:
+			state.linear_velocity = -along * state.step
 
 
 func jump() -> void:

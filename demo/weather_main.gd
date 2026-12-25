@@ -29,7 +29,6 @@ func _ready() -> void:
 	get_window().size_changed.connect(_fit_window)
 	_fit_window()
 	_build_panel()
-	ball.sleeping = true    # 有人推它才动，不会自己滚下坡
 
 
 func _exit_tree() -> void:

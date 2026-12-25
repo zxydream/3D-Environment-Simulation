@@ -9,9 +9,11 @@ uniform float rain = 0.0;
 uniform float snow_cover = 0.0;
 uniform sampler2D ground_map : filter_linear, repeat_enable, hint_default_black;   // 镜头周围的屋顶高度、水面高度，与雨丝共用
 uniform vec4 ground_window = vec4(0.0);
+instance uniform vec4 snow_cap = vec4(0.0, 1.0, 0.0, 2.0);      // 会动的物体由脚本更新：xyz 积雪朝着的方向，w 还剩多少。不动的物体 w = 2
 
 varying vec3 v_world;
 varying vec3 v_normal;
+varying vec3 v_local;
 
 // 雨点打在平面上的涟漪，返回坡度
 vec2 rings(vec2 p, float amount) {
@@ -47,15 +49,18 @@ float in_the_open(vec3 p, vec3 cam) {
 void vertex() {
 	v_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+	v_local = VERTEX;
 }
 
 void fragment() {
 	vec3 n = normalize(v_normal) * (FRONT_FACING ? 1.0 : -1.0);
-	vec2 at = v_world.xz + v_world.y * vec2(0.31, 0.47);
+	// 会动的物体，雪的纹理粘在物体上，否则滚动时花纹会从表面滑过去
+	vec3 p = snow_cap.w > 1.5 ? v_world : v_local;
+	vec2 at = p.xz + p.y * vec2(0.31, 0.47);
 	float grain = texture(noise_map, at * 0.55).g;
 	float patches = grain * 0.6 + texture(noise_map, at * 0.13).b * 0.4;
 	// 雪先落满朝上的面，斜面上只挂住一部分，竖直的面留不住
-	float snow = snow_cover > 0.0 ? smoothstep(0.0, 0.16, snow_cover * 1.35 - (1.0 - patches) * 0.95 * (1.0 - snow_cover * 0.5)) * smoothstep(0.36, 0.62, n.y + (grain - 0.5) * 0.45) : 0.0;
+	float snow = snow_cover > 0.0 ? smoothstep(0.0, 0.16, snow_cover * 1.35 - (1.0 - patches) * 0.95 * (1.0 - snow_cover * 0.5)) * smoothstep(0.36, 0.62, dot(n, snow_cap.xyz) + (grain - 0.5) * 0.45) * smoothstep(0.0, 0.25, snow_cap.w - (1.0 - patches) * 0.75) : 0.0;
 	float outside = in_the_open(v_world, CAMERA_POSITION_WORLD);
 	snow *= outside;
 	float film = wetness * (1.0 - snow) * outside;

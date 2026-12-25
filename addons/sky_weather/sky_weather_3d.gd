@@ -203,6 +203,7 @@ var _listeners := 0
 var _cover: ShaderMaterial                  # 蒙在 weather_surface 组的物体上的雨水和积雪
 var _covering := false
 var _cover_check := 0.0
+var _movers := {}                           # 会动的物体上的积雪：MeshInstance3D -> {turn, cap, amount, sent}
 
 
 ## 立刻重算整个天空，不等分帧更新。剧情里突然跳到另一个时间或天气时用。
@@ -907,12 +908,52 @@ func _update_cover(delta: float) -> void:
 		_cover.set_shader_parameter(&"rain", state.rain)
 		_cover.set_shader_parameter(&"snow_cover", snow_cover)
 		_cover.set_shader_parameter(&"ground_window", _drops.probe.window if collide else Vector4.ZERO)
+		_turn_snow(delta)
+
+
+## 会滚动的物体：雪粘在原来那一面，跟着一起转，转着转着就掉光；停下来以后，新的雪再从顶上积起来。
+func _turn_snow(delta: float) -> void:
+	for mesh: Variant in _movers.keys():
+		if not is_instance_valid(mesh) or not mesh.is_inside_tree():
+			_movers.erase(mesh)
+			continue
+		var m: Dictionary = _movers[mesh]
+		var turn: Basis = mesh.global_basis.orthonormalized()
+		var cap: Vector3 = (turn * (m.turn as Basis).inverse() * (m.cap as Vector3)).normalized()
+		var speed := cap.angle_to(m.cap) / maxf(delta, 1e-4)
+		m.turn = turn
+		if m.amount > 0.0:
+			m.amount -= maxf(speed - 0.2, 0.0) * delta * 0.28      # 大约滚半圈掉光
+			if cap.y < 0.9:
+				m.amount -= delta * 0.15      # 歪到侧面的雪挂不住
+			m.cap = cap
+		if m.amount <= 0.0:
+			m.amount = 0.0
+			m.cap = Vector3.UP
+		if speed < 0.2 and m.cap.y >= 0.9:
+			m.amount = minf(m.amount + delta * surface_speed * state.snow / 12.0, 1.0)
+		var now := Vector4(m.cap.x, m.cap.y, m.cap.z, m.amount)
+		if not now.is_equal_approx(m.sent):
+			m.sent = now
+			mesh.set_instance_shader_parameter(&"snow_cap", now)
+
+
+func _track_snow(mesh: GeometryInstance3D) -> void:
+	if _movers.has(mesh):
+		return
+	var up: Node = mesh
+	while up and not (up is RigidBody3D or up is CharacterBody3D or up is AnimatableBody3D):
+		up = up.get_parent()
+	if up:
+		_movers[mesh] = {turn = mesh.global_basis.orthonormalized(), cap = Vector3.UP, amount = 1.0, sent = Vector4.ZERO}
 
 
 func _cover_surfaces(on: bool) -> void:
 	if not on and not _covering:
 		return
 	_covering = on
+	if not on:
+		_movers.clear()
 	if _cover == null:
 		_cover = _material(COVER_SHADER)
 		_cover.render_priority = -20      # 先于水面绘制：没在水里的部分才不会浮到水面上来
@@ -933,6 +974,8 @@ func _cover_surfaces(on: bool) -> void:
 				var box := mesh.global_transform * mesh.get_aabb()
 				covered = box.end.y > Probe.surface_at(waters, box.get_center()) - 0.1
 			mesh.material_overlay = _cover if covered else null
+			if covered:
+				_track_snow(mesh)
 
 
 # ------------------------------------------------------------------ 属性
