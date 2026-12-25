@@ -52,6 +52,11 @@ uniform float rise = 0.0;        // 水位上涨（米）
 uniform float murk = 0.0;        // 被雨水冲浑的程度
 uniform float snow_cover = 0.0;  // 岸上的积雪
 
+group_uniforms ice;               // 见 River3D._update_ice。没有结冰时整段跳过
+uniform float ice = 0.0;         // 0 没有冰，1 整条河封冻，再往上冰越来越厚
+uniform sampler2D heat_map : filter_linear, repeat_disable, hint_default_black;    // G = 被火烤化了多少，由 HeatField3D 写入
+uniform vec4 heat_window = vec4(0.0);
+
 group_uniforms look;
 uniform vec3 water_color : source_color = vec3(0.045, 0.17, 0.155);
 uniform vec3 shallow_color : source_color = vec3(0.42, 0.78, 0.72);
@@ -158,6 +163,12 @@ float fade_out(float still_depth, float limit) {
 #endif
 }
 
+// 这里要冷到什么程度才结冰：岸边的浅水最先，水深的地方其次，急流最后
+float ice_need(vec2 p, vec4 m) {
+	float drift_noise = textureLod(ripple_tex, p * 0.061, 0.0).b + 0.5 * textureLod(ripple_tex, p.yx * 0.17 + 0.3, 0.0).b;
+	return clamp(0.05 + 0.60 * smoothstep(0.0, 1.1, m.b) + 0.22 * sat(m.a) + (drift_noise - 0.75) * 0.30, 0.02, 0.92);
+}
+
 // 0 = 所选的画质，1 = 与低档完全一样
 float far_at(vec3 view_pos) {
 	return smoothstep(lod_fade.x, lod_fade.y, length(view_pos));
@@ -190,6 +201,10 @@ void vertex() {
 	vec4 m = textureLod(river_map, map_uv(UV), 0.0);
 	float far = far_at((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 	v_wave = river_wave(UV, wave_phase, WAVE_SHARE) * wave_room(m);
+	if (ice > 0.0) {
+		float need = ice_need(UV, m);
+		v_wave *= 1.0 - smoothstep(need - 0.05, need + 0.03, ice);      // 冰底下的水不再起伏
+	}
 #ifdef RIVER_LOW_POLY
 	VERTEX += NORMAL * (v_wave.x + rise);
 #else
@@ -273,6 +288,55 @@ vec2 stay_on_screen(vec2 from, vec2 to) {
 	return from + sign(shift) * room * mix(x, 1.0 - 0.5 * exp(1.0 - 2.0 * x), step(0.5, x));
 }
 #endif
+
+// ---- 冰 ----------------------------------------------------------------------
+// 返回：x 这里有没有冰（0..1），y 冰的厚度（0..1），z 冰的边缘
+vec3 ice_here(vec2 p, vec4 m, vec3 view_pos, mat4 to_world) {
+	float cold = ice;
+	if (heat_window.z > 0.0) {
+		vec2 uv = ((to_world * vec4(view_pos, 1.0)).xz - heat_window.xy) * heat_window.zw;
+		if (all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
+			cold *= 1.0 - textureLod(heat_map, uv, 0.0).g;
+		}
+	}
+	float over = cold - ice_need(p, m);
+	float aa = max(fwidth(over), 0.004);
+	return vec3(smoothstep(0.0, aa * 1.5 + 0.012, over), sat(over * 2.2), smoothstep(0.0, 0.01, over) * (1.0 - smoothstep(0.015, 0.05, over)));
+}
+
+struct Ice {
+	vec3 color;      // 线性
+	vec2 slope;
+	float rough;
+	float shine;
+};
+
+// 薄冰发暗、透着水色；越厚越白，出现裂纹，雪在上面积起来
+Ice ice_look(vec2 p, vec3 layer, vec3 water, float snow_noise) {
+	Ice r;
+	float cloud = texture(ripple_tex, p * 0.13).b;
+	float web = texture(caustic_tex, p * 0.115 + cloud * 0.05).r;
+	float fine = texture(caustic_tex, p.yx * 0.31 + 0.4).r;
+	float crack = smoothstep(0.50, 0.80, web) * 0.75 + smoothstep(0.58, 0.85, fine) * 0.35;
+	float thick = layer.y;
+	float swept = smoothstep(0.42, 0.70, texture(ripple_tex, p * vec2(0.031, 0.047) + 0.3).b);      // 风把雪吹开，露出几片冰
+	float snow = smoothstep(0.0, 0.25, snow_cover * smoothstep(0.10, 0.85, thick) * 1.30 - (1.0 - snow_noise) * 0.75 - swept * 0.95);
+#if defined(RIVER_TOON) || defined(RIVER_LOW_POLY)
+	r.color = mix(mix(water, vec3(0.42, 0.68, 0.82), 0.55), vec3(0.66, 0.85, 0.94), step(0.35, thick));
+	r.color = mix(r.color, vec3(0.88, 0.95, 1.0), step(0.55, crack) * step(0.2, thick) * 0.8);
+	snow = step(0.5, snow);
+	r.slope = vec2(0.0);
+#else
+	r.color = mix(water * 0.75 + vec3(0.020, 0.034, 0.040), vec3(0.36, 0.49, 0.55), sat(thick * (0.55 + 0.75 * cloud)));
+	r.color = mix(r.color, vec3(0.70, 0.79, 0.84), sat(crack) * smoothstep(0.05, 0.6, thick) * 0.55);
+	r.slope = (texture(ripple_tex, p * 0.21 + 0.17).rg * 2.0 - 1.0) * 0.035;
+#endif
+	r.color = mix(r.color, vec3(0.72, 0.80, 0.86), layer.z * 0.6);
+	r.color = mix(r.color, vec3(0.80, 0.85, 0.93), snow);
+	r.rough = mix(mix(0.10, 0.26, thick), 0.85, snow);
+	r.shine = mix(0.5, 0.25, snow);
+	return r;
+}
 
 #if defined(RIVER_TOON) || defined(RIVER_LOW_POLY)
 #include "river_stylized.gdshaderinc"

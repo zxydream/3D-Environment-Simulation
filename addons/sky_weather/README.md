@@ -24,10 +24,12 @@
 | 阴 | 灰白的层云，没有明显影子 | |
 | 雨 | 低沉的雨云，近处雨丝，远处雨幕 | 溅起水花，约 45 秒湿透，随后积水 |
 | 雷暴 | 高耸的雷雨云，大风，平均每分钟 9 道闪电 | 约 25 秒湿透。闪电会照亮地面 |
-| 雪 | 灰白的雪云，近处雪花，远处雪幕 | 约 1 分半盖住地面，天晴后化成水 |
+| 雪 | 灰白的雪云，近处雪花，远处雪幕 | 约 1 分半盖住地面，气温回到零上后化成水 |
 | 雾 | 低云，百米外看不清 | |
 
 `Auto Change` 大于 0 时，每隔几分钟自动换一种，按常理衔接：晴、多云、阴、雨、雷暴逐级变化，冬天只下雪不下雨。
+
+**气温**由纬度、季节、时刻和天气算出，用 `temperature` 读取，`Temperature Offset` 整体加减几度。下雪时一定降到零下。
 
 **自己的天气**：新建一个 `WeatherPreset` 资源，调好云量、雾、雨雪、风，交给 `set_preset()`。自带的七种在 `presets/` 里，可以复制一份来改。
 
@@ -45,8 +47,8 @@
 func _ready():
 	add_to_group("weather_listener")
 
-# 都是 0–1：rain 雨，snow 雪，wetness 地面湿度，puddles 积水，snow_cover 积雪，gust 阵风强弱
-# wind_speed 单位米/秒，wind_direction 单位度
+# 都是 0–1：rain 雨，snow 雪，wetness 地面湿度，puddles 积水，snow_cover 积雪，gust 阵风强弱，daylight 天有多亮
+# wind_speed 单位米/秒，wind_direction 单位度，temperature 单位℃
 func _on_weather(w: Dictionary) -> void:
 	$Umbrella.visible = w.rain > 0.1
 	$Flag.speed_scale = w.wind_speed * 0.2
@@ -93,6 +95,7 @@ sky.thundered.connect(func(distance: float) -> void:
 | Moon Phase | 月相。满月整夜可见，新月的夜里只有星光。时间流逝时自己变化 |
 | Cloud Shadow | 云挡住太阳时，阳光变暗多少 |
 | Surface Speed | 打湿、变干、积雪、化雪的快慢 |
+| Temperature Offset | 气温整体加减几度 |
 | Precipitation | 雨丝和雪花的数量 |
 | Collide / Collide Layers | 雨雪是否被碰撞体挡住，检测哪些层 |
 | Quality | 画质，见下 |

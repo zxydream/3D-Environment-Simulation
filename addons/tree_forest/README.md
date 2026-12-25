@@ -64,6 +64,7 @@ t.tween_property(forest, "leaf_amount", 0.0, 20.0)
 
 - **草地**：树根占的地方不长草，树荫落在草上
 - **天气**：风向、风速、阵风跟随天气，树干慢摆、枝条晃动、叶子抖动；雨天叶子变深、被雨点打得一沉一沉；雪从朝上的枝叶开始积
+- **火**：有 Fire Heat 插件时，树能被点燃，叶子烧光后剩焦黑的树干
 - **没有天气插件**：用自己的 `Wind Direction` 和 `Wind Strength`，也可以自己调用 `forest._on_weather({wetness = 1.0, rain = 0.5, snow_cover = 0.0})`
 
 不要把 TreeField3D 放进 `weather_surface` 组：雨雪已经写在树的着色器里了。

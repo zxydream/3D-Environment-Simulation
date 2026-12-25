@@ -14,6 +14,8 @@ extends Path3D
 signal rebuilt
 ## 有物体砸进水里。可以在这里播放水声、水花粒子。
 signal splashed(world_position: Vector3, speed: float)
+## 河面完全封冻，可以在上面走了；或者重新化开了。
+signal frozen_changed(frozen: bool)
 
 enum Quality {
 	LOW,     ## 低端 / 手机：深水处不透明，几乎没有额外开销
@@ -55,6 +57,8 @@ const FAR_ERROR := 0.02        # 远处网格变稀后，允许偏离原来位�
 const REFERENCE_FOV := 50.0    # 换档距离以这个视角为准
 const MAX_TEXELS := 60000      # 河道贴图的上限，控制烘焙时间
 const RAYS_PER_FRAME := 12000
+const ICE_MAX := 1.5
+const ICE_WALK := 1.0            # 结到这个程度能走人，化到 0.9 以下又不能走
 const NOWHERE := Vector2(INF, INF)
 
 # 以下几项与着色器里的同名常量一致
@@ -117,6 +121,10 @@ var style: Style = Style.CLEAR_STREAM: set = _set_style, get = _get_style
 @export var react_to_weather := true: set = _set_react_to_weather
 ## 下大雨时水位上涨多少。岸边留白（Grass Clearance）最好不小于它，否则岸边的草会被淹到。
 @export_range(0.0, 2.0, 0.005, "suffix:m") var rain_rise := 0.04: set = _set_rain_rise
+## 气温在零下时河面慢慢结冰：先是岸边和浅滩，然后往河心推进，急流最后。冻实以后可以在上面走。
+@export var freezes := true: set = _set_freezes
+## 零下 6 ℃ 时，整条河封冻大约要几秒。越冷越快，回暖后以差不多的速度化开。
+@export_range(1.0, 1200.0, 1.0, "or_greater", "suffix:s") var freeze_time := 90.0
 
 @export_group("编辑器")
 ## 在编辑器里预览水流。
@@ -172,6 +180,11 @@ var _level := 0.0                    # 水位上涨（米）
 var _hurry := 1.0                    # 雨后水流加快的倍率
 var _storm := 1.0                    # 大风、大雨时浪高的倍率
 var _rain_drift := 0.0
+var _ice := 0.0                      # 0 没有冰，1 整条封冻，ICE_MAX 冰最厚
+var _ice_sent := 0.0
+var _ice_body: StaticBody3D          # 封冻以后的冰面。水里的东西冻在冰里
+var _held: Array[RigidBody3D] = []
+var _heat := {}                      # 热力图，见 HeatField3D
 
 # 动画
 var _drift := Vector4.ZERO
@@ -221,7 +234,7 @@ func add_ripple(world_position: Vector3, radius := 0.2, strength := 1.0) -> void
 
 ## 该点是否在水面以下。
 func is_in_water(world_position: Vector3) -> bool:
-	return get_depth_at(world_position) > 0.0 and world_position.y < get_surface_height_at(world_position)
+	return _ice_body == null and get_depth_at(world_position) > 0.0 and world_position.y < get_surface_height_at(world_position)
 
 
 ## 该点对应的水面高度（世界坐标）；不在河道范围内时返回 -INF。
@@ -260,6 +273,21 @@ func locate(world_position: Vector3) -> Vector2:
 		var d := _sample(_dir, s)
 		s = clampf(s + (p - _sample(_pos, s)).dot(Vector3(d.x, 0.0, d.z).normalized()), 0.0, _length)
 	return Vector2((p - _sample(_pos, s)).dot(_sample(_side, s).normalized()), s)
+
+
+## 结冰的进度：0 没有冰，1 整条河封冻。可以直接设，例如读档时。
+func get_ice() -> float:
+	return minf(_ice, 1.0)
+
+
+func set_ice(amount: float) -> void:
+	_ice = clampf(amount, 0.0, ICE_MAX)
+	_apply_ice()
+
+
+## 是不是冻实了，能在上面走。
+func is_frozen() -> bool:
+	return _ice_body != null
 
 
 ## 供草地插件调用：水里不长草。
@@ -307,6 +335,7 @@ func _notification(what: int) -> void:
 			add_to_group(&"grass_blocker")
 			add_to_group(&"weather_listener")
 			add_to_group(&"water_surface")
+			add_to_group(&"heat_listener")
 			_get_look()
 			rebuild()
 		NOTIFICATION_EXIT_WORLD, NOTIFICATION_PREDELETE:
@@ -334,6 +363,8 @@ func _process(delta: float) -> void:
 		_settle -= delta
 		if _settle < 0.0:
 			rebuild()
+	if not Engine.is_editor_hint():
+		_update_ice(delta)
 	if _material == null or not is_visible_in_tree():
 		return
 	if Engine.is_editor_hint() and not preview_in_editor:
@@ -344,7 +375,7 @@ func _process(delta: float) -> void:
 		if absf(zoom / _zoom - 1.0) > 0.05:
 			_zoom = zoom
 			_update_lod()
-	if ripples and _state and not Engine.is_editor_hint():
+	if ripples and _state and not Engine.is_editor_hint() and (_ice_body == null or _touch_on):
 		_update_ripples(delta)
 
 
@@ -519,7 +550,7 @@ func _flow_at(at: Vector2) -> Vector3:
 	var m := _map_at(at)
 	if m.z <= 0.0:
 		return Vector3.ZERO
-	return global_basis * (_sample(_side, at.y) * m.x + _sample(_dir, at.y) * m.y) * flow_speed * _hurry
+	return global_basis * (_sample(_side, at.y) * m.x + _sample(_dir, at.y) * m.y) * flow_speed * _hurry * (1.0 - clampf(_ice, 0.0, 1.0))
 
 
 ## 与着色器里的起伏完全一致，漂浮物才会贴着水面。
@@ -528,12 +559,13 @@ func _wave_at(at: Vector2) -> float:
 	for i in 3:
 		h += sin(at.dot(WAVES[i]) - _phase[i]) * WAVE_SHARE[i]
 	var m := _map_at(at)
-	return h * _get_look().wave_height * _storm * smoothstep(0.0, 0.3, m.z - _level) * (1.0 + 2.0 * m.w)
+	return h * _get_look().wave_height * _storm * smoothstep(0.0, 0.3, m.z - _level) * (1.0 + 2.0 * m.w) * (1.0 - clampf(_ice, 0.0, 1.0))
 
 
 # ------------------------------------------------------------------ 烘焙：水深、流向、泡沫
 
 func _measure_bed() -> void:
+	_set_solid(false)      # 冰面会挡住探测河床的射线
 	_measured_from = global_transform
 	var gap := maxf(0.11, sqrt(_reach * 2.0 * _length / MAX_TEXELS))
 	_map_size = Vector2i(clampi(ceili(_reach * 2.0 / gap), 20, 160), clampi(ceili(_length / gap), 16, 2048))
@@ -878,6 +910,8 @@ func _apply_look() -> void:
 	for id: StringName in [&"bed_tex", &"bed_sharp"]:
 		_set_param(id, l.bed_texture if l.bed_texture else BED)
 	_push_weather()
+	_set_param(&"ice", _ice)
+	_push_heat()
 
 
 ## 天气变化时由天气插件调用，参数见它的说明。没有天气插件也可以自己调用，例如 {rain = 0.8}。
@@ -905,6 +939,101 @@ func _push_weather() -> void:
 	_set_param(&"snow_cover", _weather.get("snow_cover", 0.0) * on)
 	_set_param(&"wave_height", l.wave_height * _storm)
 	_set_param(&"ripple_strength", l.ripple_strength * (1.0 + 0.035 * wind))
+
+
+## 由 HeatField3D 调用：火烤化的地方不结冰。
+func _on_heat(heat: Dictionary) -> void:
+	_heat = heat
+	_push_heat()
+
+
+func _push_heat() -> void:
+	if _material:
+		_set_param(&"heat_map", _heat.get("map"))
+		_set_param(&"heat_window", _heat.get("window", Vector4.ZERO))
+
+
+# ------------------------------------------------------------------ 结冰
+
+## 气温零下就结冰，回到零上就化。不在变化时什么都不做。
+func _update_ice(delta: float) -> void:
+	var t: float = _weather.get("temperature", 10.0) if freezes and react_to_weather else 10.0
+	var goal := ICE_MAX if t < 0.0 else 0.0
+	if _ice == goal or absf(t) < 0.3:
+		return
+	_ice = move_toward(_ice, goal, delta / freeze_time * clampf(absf(t) / 6.0, 0.25, 2.5))
+	if absf(_ice - _ice_sent) > 0.001 or _ice == goal:
+		_apply_ice()
+
+
+func _apply_ice() -> void:
+	_ice_sent = _ice
+	if _material:
+		_set_param(&"ice", _ice)
+	if _ice >= ICE_WALK and _ice_body == null:
+		_set_solid(true)
+	elif _ice < ICE_WALK - 0.1 and _ice_body:
+		_set_solid(false)
+
+
+## 冰面的碰撞体：沿河道铺一条带子，只在封冻时存在。
+func _set_solid(on: bool) -> void:
+	if on == (_ice_body != null) or (on and (_building or not _ensure_rows())):
+		return
+	if not on:
+		_ice_body.queue_free()
+		_ice_body = null
+		for body in _held:
+			if is_instance_valid(body):
+				body.freeze = false
+				body.sleeping = false
+		_held.clear()
+		frozen_changed.emit(false)
+		return
+	var faces := PackedVector3Array()
+	var count := maxi(ceili(_length / 1.0), 2)
+	var last: Array[Vector3] = []
+	for i in count + 1:
+		var s := _length * i / count
+		var c := _sample(_pos, s) + Vector3.UP * _level
+		var side := _sample(_side, s).normalized() * _value(_ext, s)
+		var now: Array[Vector3] = [c - side, c + side]
+		if last:
+			faces.append_array([last[0], last[1], now[1], last[0], now[1], now[0]])
+		last = now
+	var shape := ConcavePolygonShape3D.new()
+	shape.backface_collision = true
+	shape.set_faces(faces)
+	var node := CollisionShape3D.new()
+	node.shape = shape
+	_ice_body = StaticBody3D.new()
+	_ice_body.collision_layer = body_layers
+	_ice_body.collision_mask = 0
+	_ice_body.physics_material_override = PhysicsMaterial.new()
+	_ice_body.physics_material_override.friction = 0.08
+	_ice_body.add_to_group(&"no_grass")
+	_ice_body.add_child(node)
+	# 正泡在水里的东西冻住。加入 no_freeze 组的（玩家、小动物）浮到冰面上来
+	for body: Node3D in _bodies:
+		var rec: Dictionary = _bodies[body]
+		var center := body.global_transform * (rec.center as Vector3)
+		var at := locate(center)
+		if at == NOWHERE or _map_at(at).z <= 0.0:
+			continue
+		var half := _tallness(body.global_basis, rec.half)
+		var low := _top_at(at) - (center.y - half)
+		if low <= 0.005 or center.y + half < _top_at(at) - depth:
+			continue
+		if body.is_in_group(&"no_freeze") or not body is RigidBody3D:
+			body.global_position.y += low + 0.02
+			body.reset_physics_interpolation()
+			if body is RigidBody3D:
+				body.linear_velocity.y = maxf(body.linear_velocity.y, 0.0)
+		elif not body.freeze:
+			body.freeze = true
+			_held.append(body)
+	add_child(_ice_body, false, Node.INTERNAL_MODE_BACK)
+	frozen_changed.emit(true)
 
 
 ## 推进水流动画。各相位都在脚本里累加并取余：流速可以随时渐变，长时间运行也不损失精度。
@@ -1456,6 +1585,12 @@ func _set_lod_distance(v: float) -> void:
 func _set_react_to_weather(v: bool) -> void:
 	react_to_weather = v
 	_push_weather()
+
+
+func _set_freezes(v: bool) -> void:
+	freezes = v
+	if not v and _ice > 0.0:
+		set_ice(0.0)
 
 
 func _set_rain_rise(v: float) -> void:

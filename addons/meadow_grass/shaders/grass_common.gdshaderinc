@@ -20,6 +20,23 @@ vec3 from_linear(vec3 c, bool is_srgb) {
 	return is_srgb ? mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-6)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)) : c;
 }
 
+// ---- 火和热 ----
+// 由 HeatField3D 写入，见 GrassField3D._on_heat。贴图里 R 是这里什么时候点着，G 是雪化了多少
+uniform sampler2D heat_map : filter_linear, repeat_disable, hint_default_black;
+uniform vec4 heat_window = vec4(0.0);        // 左上角 x、z，1/长，1/宽。全 0 = 场景里没有火
+uniform float heat_now = 0.0;
+
+// x = 已经烧了几秒（没着火时是很大的负数），y = 雪化了多少。
+// wobble 是 -0.5..0.5 的噪声：把取样点推歪一点，火线和焦土的边缘才不会沿着格子走
+vec2 heat_at(vec2 p, vec2 wobble) {
+	vec2 uv = (p + wobble * 1.3 - heat_window.xy) * heat_window.zw;
+	if (heat_window.z <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+		return vec2(-1000.0, 0.0);
+	}
+	vec2 h = textureLod(heat_map, uv, 0.0).rg;
+	return vec2(heat_now - h.x, h.y);
+}
+
 // 整数哈希：同一根草在不同渲染通道、不同 LOD 下得到完全一致的随机数（不会闪烁/错位）
 vec3 hash_u3(uvec3 v) {
 	v = v * uvec3(1664525u) + uvec3(1013904223u);

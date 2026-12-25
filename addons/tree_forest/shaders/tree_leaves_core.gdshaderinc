@@ -8,6 +8,7 @@ varying vec4 v_light;     // 只在 fragment 里写，见 tree_leaf_light
 varying vec2 v_base;      // 树冠遮蔽，真实阴影的比重
 varying vec4 v_rnd;
 varying vec4 v_misc;      // 叶簇随机色调，阵风亮度，细节强度，是否在画阴影
+varying float v_burn;     // 这簇叶子烧了几秒
 varying vec3 v_side;      // 叶簇横向（视图空间），给每片叶子单独的朝向
 
 void vertex() {
@@ -35,6 +36,10 @@ void vertex() {
 		float gone = smoothstep(mix(lod_distance.z, lod_distance.w, 0.45), lod_distance.w, dist);
 		grow *= sat(((1.0 - gone) * 1.3 - COLOR.a) / 0.3);
 	}
+	// 火从树根往上烧，每簇叶子早晚不同：先焦黑，再缩没
+	float burn = burn_age(origin) - max(CUSTOM0.y, 0.0) / tree_height * 5.0 - COLOR.a * 3.0;
+	v_burn = burn;
+	grow *= 1.0 - smoothstep(2.0, 5.5, burn);
 	if (grow < 0.01) {
 		VERTEX = vec3(0.0, 0.0, 8.0);      // 收起的叶簇退化成一个点
 	} else {
@@ -112,10 +117,15 @@ void fragment() {
 	c *= 1.0 + 0.10 * v_misc.y;
 #endif
 	c *= mix(vec3(1.0), vec3(0.66, 0.72, 0.62), wetness);
-	float snow = snow_on(n_world, ao, sat(v_misc.x * 0.20 + tex.r * 0.75 + tex.b * 0.25 - 0.10));
+	float char = smoothstep(0.0, 2.2, v_burn);
+	c = mix(c, vec3(0.020, 0.015, 0.011), char);
+	if (char > 0.0 && v_burn < 7.0) {
+		EMISSION = from_linear(vec3(0.95, 0.20, 0.018) * (smoothstep(0.3, 1.3, v_burn) * (1.0 - smoothstep(2.5, 5.5, v_burn)) * smoothstep(0.45, 0.85, v_misc.x * 0.6 + tex.r * 0.4)), OUTPUT_IS_SRGB);
+	}
+	float snow = (1.0 - char) * snow_on(n_world, ao, sat(v_misc.x * 0.20 + tex.r * 0.75 + tex.b * 0.25 - 0.10));
 	ALBEDO = from_linear(mix(c, snow_color(OUTPUT_IS_SRGB), snow), OUTPUT_IS_SRGB);
 	v_light = vec4(ao, v_base.y, 1.0, snow);
-	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * mix(vec3(1.0), c * 4.0, sat(autumn)) * (translucency * mix(0.25, 1.0, ao) * occ * (1.0 - snow));
+	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * mix(vec3(1.0), c * 4.0, sat(autumn)) * (translucency * mix(0.25, 1.0, ao) * occ * (1.0 - snow) * (1.0 - char));
 	ROUGHNESS = mix(mix(0.62, 0.30, wetness), 0.9, snow);
 	SPECULAR = mix(0.14, 0.5, wetness) * ao;
 	AO = mix(0.30, 1.0, ao) * mix(1.0, occ, 0.5);

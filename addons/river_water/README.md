@@ -115,7 +115,7 @@ func _physics_process(delta):
 
 - **雨**：雨点在水面激起一圈圈涟漪，溅起水花。下久了水位上涨、流得更急、水变浑，雨停后慢慢恢复。漂浮的物体跟着水位升降
 - **风**：风越大，浪越高，波纹越碎
-- **雪**：岸边的倒影变白。河水不会结冰
+- **雪**：岸边的倒影变白。气温低于零度时，冰从岸边向河心蔓延，见下文
 
 `Rain Rise` 是水位最多涨多少，默认 4 厘米。调大时，`Grass Clearance` 也要跟着加大，否则岸边的草会被淹到。
 
@@ -125,6 +125,25 @@ func _physics_process(delta):
 river._on_weather({rain = 0.8})                    # 只要雨点涟漪
 river._on_weather({rain = 0.8, puddles = 1.0})     # 再加上涨水、变浑
 ```
+
+## 结冰
+
+天气插件报告的气温低于 0℃ 时河面开始结冰，-6℃ 时约 `Freeze Time` 秒封冻，越冷越快；回到零上就慢慢化开。
+
+- 岸边和水流慢的地方先结冰，河心最后封上。冰上会积雪，风吹开的地方露出冰面
+- 封冻后冰面有碰撞体，很滑，人和球都能站上去。正漂在水里的刚体会冻在冰里，化冻后继续漂
+- 玩家、小动物不想被冻住，就加入 `no_freeze` 组，封冻时会被托到冰面上
+- 有 Fire Heat 插件时，篝火旁边的水面不结冰。这只影响画面，冰面的碰撞体不会缺一块
+
+```gdscript
+river.set_ice(1.0)          # 直接封冻。0–1，超过 1 时冰更厚
+river.get_ice()             # 结了多少
+river.is_frozen()           # 能不能站上去
+river.frozen_changed.connect(func(frozen): ...)
+river._on_weather({temperature = -8.0, snow_cover = 1.0})    # 没有天气插件时
+```
+
+不想结冰就关掉 `Freezes`。没有结冰时，这部分不增加开销。
 
 ## 主要参数
 
@@ -136,6 +155,7 @@ river._on_weather({rain = 0.8, puddles = 1.0})     # 再加上涨水、变浑
 | Depth | Virtual：最大水深。Terrain：向下探测多深 |
 | Bank Overlap | 河面向岸里多伸出多少。岸坡平缓、水边露出缺口时调大 |
 | React To Weather / Rain Rise | 跟随天气插件；大雨时水位上涨多少，见上文 |
+| Freezes / Freeze Time | 零下时结不结冰；-6℃ 时封冻要几秒，见上文 |
 | Bed Layers / Body Layers | 探测河床、产生互动的物理层 |
 | Ripple Range / Follow | 河很长时，只在镜头或指定目标附近这么长的一段里模拟涟漪 |
 | Look → Clarity | 清澈度：多深就看不清河底 |

@@ -154,6 +154,9 @@ var _body_total := 0
 var _waves: Array[Dictionary] = []
 var _zoom := 1.0
 var _weather := {}
+var _heat := {}                            # 热力图，见 HeatField3D
+var _heat_time := 0.0
+var _gone := PackedByteArray()             # 每块是不是烧光了
 var _auto_scale := 1.0
 var _auto_timer := 0.0
 var _auto_gpu := 0.0
@@ -219,6 +222,18 @@ func get_height_at(world_position: Vector3) -> float:
 	return to_global(Vector3(local.x, _local_height(local.x, local.z), local.z)).y
 
 
+## 世界坐标处的草有多少可以烧：0 = 没有草，1 = 又高又密。HeatField3D 用它决定火能不能烧过来。
+func get_fuel_at(world_position: Vector3) -> float:
+	var p := to_local(world_position)
+	if _grows.is_empty() or density <= 0.0 or absf(p.x) > size.x * 0.5 or absf(p.z) > size.y * 0.5:
+		return 0.0
+	var i := roundi((p.z / size.y + 0.5) * (_hm.y - 1)) * _hm.x + roundi((p.x / size.x + 0.5) * (_hm.x - 1))
+	if _grows[i] == 0:
+		return 0.0
+	var border := minf(size.x * 0.5 - absf(p.x), size.y * 0.5 - absf(p.z))
+	return clampf(0.35 + _get_profile().blade_height * 2.0, 0.4, 1.0) * clampf(density, 0.25, 1.0) * (smoothstep(0.0, 0.6, border / edge_softness) if edge_softness > 0.0 else 1.0)
+
+
 ## 贴着地面的范围轮廓（局部坐标的线段），编辑器用它画范围框。
 func get_outline() -> PackedVector3Array:
 	var h := size * 0.5
@@ -267,6 +282,8 @@ func _notification(what: int) -> void:
 		NOTIFICATION_ENTER_WORLD:
 			add_to_group(&"grass_field")
 			add_to_group(&"weather_listener")
+			add_to_group(&"heat_listener")
+			add_to_group(&"fuel_source")
 			# 先补上默认资源：其它脚本在 _ready() 里就能直接写 field.wind.strength = ...
 			_get_profile()
 			_get_wind()
@@ -389,6 +406,7 @@ func _build_material() -> void:
 	_push_wind()
 	_push_ground()
 	_push_weather()
+	_push_heat()
 
 
 func _push_profile() -> void:
@@ -436,6 +454,42 @@ func _push_weather() -> void:
 			gust = 0.5 + float(_weather.get("gust", 0.5)), speed = 1.4 + speed * 0.48, direction = float(_weather.get("wind_direction", 0.0)),
 		} if on else {strength = -1.0}
 		_push_wind()
+
+
+## 由 HeatField3D 调用：拿到热力图。空字典表示它离开了场景。
+func _on_heat(heat: Dictionary) -> void:
+	_heat = heat
+	_heat_time = heat.get("now", 0.0)
+	_push_heat()
+
+
+## 有火时每帧调用一次；没有火时不调用。
+func _on_heat_time(now: float) -> void:
+	_heat_time = now
+	for m: ShaderMaterial in [_material, ground_material]:
+		if m:
+			m.set_shader_parameter(&"heat_now", now)
+
+
+## 火灭了：烧得一根不剩的小块不再提交给显卡。
+func _on_heat_settled(field: Node) -> void:
+	var changed := _gone.size() != _tile_xf.size()
+	_gone.resize(_tile_xf.size())
+	for i in _tile_xf.size():
+		var c := global_transform * _tile_xf[i].origin
+		var gone := 1 if field.is_area_burnt(Vector2(c.x, c.z), _tile * 0.7072 + 0.5) else 0
+		changed = changed or gone != _gone[i]
+		_gone[i] = gone
+	if changed:
+		_update_lod()
+
+
+func _push_heat() -> void:
+	for m: ShaderMaterial in [_material, ground_material]:
+		if m:
+			m.set_shader_parameter(&"heat_map", _heat.get("map"))
+			m.set_shader_parameter(&"heat_window", _heat.get("window", Vector4.ZERO))
+			m.set_shader_parameter(&"heat_now", _heat_time)
 
 
 func _push_ground() -> void:
@@ -511,7 +565,12 @@ func _build_tiles() -> void:
 				RenderingServer.instance_attach_object_instance_id(rid, get_instance_id())
 				_tile_rids.append(rid)
 	_update_transforms()
+	_gone.clear()
 	_update_lod()
+	if _heat.get("field"):
+		_heat.field.refresh_fuel()
+		if not _heat.field.is_active():
+			_on_heat_settled(_heat.field)
 
 
 ## 各级 LOD 保留的草叶比例。风格化的草本来就少而宽，远处要多留一些。
@@ -596,13 +655,14 @@ func _update_lod() -> void:
 	_material.set_shader_parameter(&"shadow_fade", Vector2(fade_end * 0.55 if casts else 0.0, fade_end))
 	var shown := is_visible_in_tree() and density > 0.0    # 密度为 0 时完全不提交网格
 	for i in _tile_xf.size():
+		var here := shown and (i >= _gone.size() or _gone[i] == 0)
 		for k in 4:
 			var rid := _tile_rids[i * 5 + k]
 			RenderingServer.instance_geometry_set_visibility_range(rid, cut[k], cut[k + 1], 0.0, 0.0, RenderingServer.VISIBILITY_RANGE_FADE_DISABLED)
-			RenderingServer.instance_set_visible(rid, shown)
+			RenderingServer.instance_set_visible(rid, here)
 		var proxy := _tile_rids[i * 5 + 4]
 		RenderingServer.instance_geometry_set_visibility_range(proxy, 0.0, shadow_far, 0.0, 0.0, RenderingServer.VISIBILITY_RANGE_FADE_DISABLED)
-		RenderingServer.instance_set_visible(proxy, shown and casts)
+		RenderingServer.instance_set_visible(proxy, here and casts)
 
 
 ## 本帧的渲染耗时（毫秒）。
@@ -1153,6 +1213,7 @@ func _set_ground_material(v: ShaderMaterial) -> void:
 	if _material:
 		_push_ground()
 		_push_weather()
+		_push_heat()
 
 
 func _set_react_to_weather(v: bool) -> void:

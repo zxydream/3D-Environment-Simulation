@@ -24,6 +24,8 @@
 [ext_resource type="Script" path="res://demo/ui/hud.gd" id="22_bcstw"]
 
 [ext_resource type="Script" path="res://addons/tree_forest/tree_field_3d.gd" id="23_trees"]
+[ext_resource type="Script" path="res://addons/fire_heat/heat_field_3d.gd" id="24_heat"]
+[ext_resource type="Script" path="res://addons/fire_heat/campfire_3d.gd" id="25_camp"]
 
 [sub_resource type="Gradient" id="Gradient_woods"]
 offsets = PackedFloat32Array(0.06, 0.12, 0.3, 0.5)
@@ -102,12 +104,14 @@ height = 1.1
 radial_segments = 22
 rings = 6
 
-[node name="WeatherDemo" type="Node3D" unique_id=775340892 node_paths=PackedStringArray("sky", "river", "field", "forest", "landscape", "ball", "camera", "hud", "drifters", "rocks")]
+[node name="WeatherDemo" type="Node3D" unique_id=775340892 node_paths=PackedStringArray("sky", "river", "field", "forest", "heat", "campfire", "landscape", "ball", "camera", "hud", "drifters", "rocks")]
 script = ExtResource("1_lyb76")
 sky = NodePath("SkyWeather3D")
 river = NodePath("River3D")
 field = NodePath("GrassField3D")
 forest = NodePath("TreeField3D")
+heat = NodePath("HeatField3D")
+campfire = NodePath("Campfire3D")
 landscape = NodePath("Landscape")
 ball = NodePath("Actors/PlayerBall")
 camera = NodePath("OrbitCamera")
@@ -134,6 +138,7 @@ depth = 1.8
 bank_overlap = 1.1
 grass_clearance = 0.12
 rain_rise = 0.08
+freeze_time = 60.0
 
 [node name="Landscape" type="StaticBody3D" parent="." unique_id=391931509 node_paths=PackedStringArray("river")]
 script = ExtResource("5_t0k8k")
@@ -318,13 +323,20 @@ density_mask = SubResource("GradientTexture2D_woods")
 edge_softness = 30.0
 clearance = 1.8
 
+[node name="HeatField3D" type="Node3D" parent="."]
+script = ExtResource("24_heat")
+
+[node name="Campfire3D" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.5, 0.85, 7.5)
+script = ExtResource("25_camp")
+
 [node name="Splash" type="Node3D" parent="." unique_id=738272807 node_paths=PackedStringArray("river")]
 script = ExtResource("15_skw5v")
 river = NodePath("../River3D")
 
 [node name="Actors" type="Node3D" parent="." unique_id=230291898 groups=["weather_surface"]]
 
-[node name="PlayerBall" type="RigidBody3D" parent="Actors" unique_id=1478667177 node_paths=PackedStringArray("field")]
+[node name="PlayerBall" type="RigidBody3D" parent="Actors" unique_id=1478667177 node_paths=PackedStringArray("field") groups=["no_freeze"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.5, 0.9380622, 4.6)
 mass = 3.0
 continuous_cd = true
