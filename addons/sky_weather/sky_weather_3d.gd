@@ -27,7 +27,12 @@ enum Style {
 }
 
 const WEATHER_NAMES: PackedStringArray = ["晴", "多云", "阴", "雨", "雷暴", "雪", "雾", "自定义"]
-const WEATHER_FILES: Array[StringName] = [&"clear", &"cloudy", &"overcast", &"rain", &"storm", &"snow", &"fog", &""]
+## 顺序与 Weather 一致。随脚本一起载入：运行中才读文件的话，慢的磁盘会让第一次换天气卡一下
+const PRESETS: Array[WeatherPreset] = [
+	preload("presets/clear.tres"), preload("presets/cloudy.tres"), preload("presets/overcast.tres"),
+	preload("presets/rain.tres"), preload("presets/storm.tres"), preload("presets/snow.tres"),
+	preload("presets/fog.tres"),
+]
 ## 云图边长、视线步数、光照步数、天空反射边长、雨雪数量、远处雨幕的层数
 const TIERS: Array[Dictionary] = [
 	{map = 512, steps = 28, light = 4, radiance = Sky.RADIANCE_SIZE_64, drops = 0.4, sheets = 1, shadow = 2048},
@@ -1053,8 +1058,7 @@ func _cover_surfaces(on: bool) -> void:
 func _load_weather(w: Weather) -> WeatherPreset:
 	if w == Weather.CUSTOM:
 		return _to if _to else WeatherPreset.new()
-	var dir: String = (get_script() as Script).resource_path.get_base_dir()
-	return load("%s/presets/%s.tres" % [dir, WEATHER_FILES[w]])
+	return PRESETS[w]
 
 
 func _set_time(v: float) -> void:

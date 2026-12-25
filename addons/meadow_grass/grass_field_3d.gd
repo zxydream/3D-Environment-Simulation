@@ -30,6 +30,12 @@ enum Style { CUSTOM, MEADOW, LAWN, AUTUMN, FLOWERS, TOON_FIELD, ANIME, LOW_POLY,
 
 ## 与 Style 一一对应：预设文件名、显示名称
 const STYLE_FILES: Array[StringName] = [&"", &"meadow", &"lawn", &"autumn", &"flowers", &"toon_field", &"anime", &"low_poly", &"glow"]
+const STYLE_PRESETS: Array[GrassProfile] = [      # 顺序与 Style 一致。随脚本一起载入，切换风格时不用读文件
+	null,
+	preload("presets/meadow.tres"), preload("presets/lawn.tres"), preload("presets/autumn.tres"),
+	preload("presets/flowers.tres"), preload("presets/toon_field.tres"), preload("presets/anime.tres"),
+	preload("presets/low_poly.tres"), preload("presets/glow.tres"),
+]
 const STYLE_NAMES: PackedStringArray = ["自定义", "写实 · 野草地", "写实 · 修剪草坪", "写实 · 秋日枯草", "写实 · 雏菊花海", "旷野卡通", "动漫手绘", "低多边形", "夜光幻境"]
 
 const MAX_DENSITY := 3.0
@@ -333,9 +339,7 @@ func _get_profile() -> GrassProfile:
 
 ## 每次都复制一份，修改参数时不会影响自带的预设文件和其它草地。
 func _load_style(v: Style) -> GrassProfile:
-	# 从插件自带的贴图反推目录：插件换了位置、或者脚本被继承，都能找到预设
-	var dir := NOISE.resource_path.get_base_dir().get_base_dir()
-	return (load("%s/presets/%s.tres" % [dir, STYLE_FILES[v]]) as GrassProfile).duplicate()
+	return STYLE_PRESETS[v].duplicate()
 
 
 func _get_wind() -> GrassWind:
