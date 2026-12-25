@@ -40,6 +40,13 @@ func get_heat() -> Dictionary:
 	return {position = global_position, radius = heat_radius, power = _power if is_visible_in_tree() else 0.0}
 
 
+## 声音插件用它知道这里有火声。
+func get_sounds(_listener: Vector3) -> Array[Dictionary]:
+	if _power < 0.02 or not is_visible_in_tree():
+		return []
+	return [{kind = &"fire", id = get_instance_id(), position = global_position + Vector3.UP * 0.4, strength = 0.9 * _power * sqrt(fire_size), size = 2.2 * fire_size, reach = 32.0 * fire_size}]
+
+
 ## 草地插件会问：火堆底下不长草。
 func blocks_grass_at(world_position: Vector3) -> bool:
 	return Vector2(world_position.x - global_position.x, world_position.z - global_position.z).length() < 0.95 * fire_size
@@ -53,6 +60,7 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_ENTER_WORLD:
 			add_to_group(&"heat_source")
+			add_to_group(&"sound_source")
 			add_to_group(&"grass_blocker")
 			add_to_group(&"weather_listener")
 			set_notify_transform(true)

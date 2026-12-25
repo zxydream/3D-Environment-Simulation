@@ -23,6 +23,7 @@
 [ext_resource type="Texture2D" path="res://addons/meadow_grass/textures/grass_noise.png" id="21_htgna"]
 [ext_resource type="Script" path="res://demo/actors/orbit_camera.gd" id="22_ot7ax"]
 [ext_resource type="Script" path="res://demo/ui/hud.gd" id="23_fk3va"]
+[ext_resource type="Script" path="res://addons/ambient_sound/ambient_sound_3d.gd" id="30_sound"]
 
 [sub_resource type="Curve3D" id="Curve3D_xp816"]
 bake_interval = 0.1
@@ -104,7 +105,7 @@ height = 0.52
 radial_segments = 22
 rings = 6
 
-[node name="RiverDemo" type="Node3D" unique_id=630408441 node_paths=PackedStringArray("river", "field", "valley", "day", "ball", "camera", "hud", "rocks", "drifters")]
+[node name="RiverDemo" type="Node3D" unique_id=630408441 node_paths=PackedStringArray("river", "field", "valley", "day", "ball", "camera", "hud", "sound", "rocks", "drifters")]
 script = ExtResource("1_x1y2a")
 river = NodePath("River3D")
 field = NodePath("GrassField3D")
@@ -113,6 +114,7 @@ day = NodePath("DayLight")
 ball = NodePath("Actors/PlayerBall")
 camera = NodePath("OrbitCamera")
 hud = NodePath("HUD")
+sound = NodePath("AmbientSound3D")
 rocks = [NodePath("Rocks/Rock1"), NodePath("Rocks/Rock2"), NodePath("Rocks/Rock3"), NodePath("Rocks/Rock4"), NodePath("Rocks/Rock5"), NodePath("Rocks/Rock6"), NodePath("Rocks/Rock7"), NodePath("Rocks/Rock8"), NodePath("Rocks/Rock9"), NodePath("Rocks/Rock10"), NodePath("Rocks/Rock11"), NodePath("Rocks/Rock12"), NodePath("Rocks/Rock13")]
 drifters = [NodePath("Actors/Log1"), NodePath("Actors/Log2"), NodePath("Actors/Log3")]
 
@@ -336,6 +338,9 @@ max_distance = 22.0
 follow_range = Vector2(8, 5)
 follow_amount = 0.6
 focus_height = 0.05
+
+[node name="AmbientSound3D" type="Node" parent="."]
+script = ExtResource("30_sound")
 
 [node name="HUD" type="CanvasLayer" parent="." unique_id=1562233542]
 script = ExtResource("23_fk3va")

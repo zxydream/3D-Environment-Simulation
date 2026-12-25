@@ -280,6 +280,34 @@ func locate(world_position: Vector3) -> Vector2:
 	return Vector2((p - _sample(_pos, s)).dot(_sample(_side, s).normalized()), s)
 
 
+## 水面上离该点最近的位置（世界坐标）。离河多远都可以。
+func get_nearest_point(world_position: Vector3) -> Vector3:
+	if not _ensure_rows():
+		return global_position
+	var p := to_local(world_position)
+	var stride := maxi(ceili(sqrt(_rows)), 1)      # 先隔几行粗找，再在附近细找
+	var best := 0
+	for i in range(0, _rows, stride):
+		if p.distance_squared_to(_pos[i]) < p.distance_squared_to(_pos[best]):
+			best = i
+	for i in range(maxi(best - stride, 0), mini(best + stride + 1, _rows)):
+		if p.distance_squared_to(_pos[i]) < p.distance_squared_to(_pos[best]):
+			best = i
+	var side := _side[best].normalized()
+	return to_global(_pos[best] + side * clampf((p - _pos[best]).dot(side), -_half[best], _half[best]))
+
+
+## 声音插件用它知道水声从哪里来、有多响：流得越急、河越宽越响，结了冰就闷下去。
+func get_sounds(listener: Vector3) -> Array[Dictionary]:
+	if not is_visible_in_tree() or not _ensure_rows():
+		return []
+	var ice := clampf(_ice, 0.0, 1.0)
+	var rush := flow_speed * _hurry
+	var strength := clampf(0.25 + 0.55 * rush, 0.0, 1.5) * smoothstep(0.02, 0.3, rush) * (1.0 - 0.94 * smoothstep(0.3, 1.0, ice))
+	return [{kind = &"river", id = get_instance_id(), position = get_nearest_point(listener), strength = strength, size = 1.5 + width * 0.6,
+			reach = 30.0 + width * 4.0, pitch = clampf(1.12 - width * 0.02 + 0.06 * rush, 0.8, 1.2) * (1.0 - 0.25 * ice)}]
+
+
 ## 结冰的进度：0 没有冰，1 整条河封冻。可以直接设，例如读档时。
 func get_ice() -> float:
 	return minf(_ice, 1.0)
@@ -340,6 +368,7 @@ func _notification(what: int) -> void:
 			add_to_group(&"grass_blocker")
 			add_to_group(&"weather_listener")
 			add_to_group(&"water_surface")
+			add_to_group(&"sound_source")
 			add_to_group(&"heat_listener")
 			_get_look()
 			rebuild()

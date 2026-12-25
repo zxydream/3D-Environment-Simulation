@@ -347,6 +347,7 @@ func _notification(what: int) -> void:
 			_build()
 			temperature = _air_temperature()
 			add_to_group(&"heat_listener")
+			add_to_group(&"weather_source")
 			set_process(true)
 		NOTIFICATION_ENTER_TREE:
 			_apply_shadow_map_size()

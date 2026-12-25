@@ -230,6 +230,30 @@ func get_temperature_at(world_position: Vector3) -> float:
 	return t
 
 
+## 声音插件用它知道哪里在烧。
+func get_sounds(listener: Vector3) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if _burning + _burning_trees == 0 or not is_visible_in_tree():
+		return out
+	var nearest := {}
+	for i in _recent:      # 火线是一整条，每 8 米取最近的一点
+		if _age(_at[i]) < 0.0 or _age(_at[i]) > FLAME:
+			continue
+		var c := _center_of(i)
+		var p := Vector3(c.x, _height[i] + 0.3, c.y)
+		var key := Vector2i(floori(c.x / 8.0), floori(c.y / 8.0))
+		if not nearest.has(key) or listener.distance_squared_to(p) < listener.distance_squared_to(nearest[key]):
+			nearest[key] = p
+	for key: Vector2i in nearest:
+		out.append({kind = &"fire", id = hash(key), position = nearest[key], strength = 0.8, size = 3.0, reach = 45.0, pitch = 0.94})
+	for i: int in _recent_tree:
+		var age := _age(_tree_at[i])
+		if age > 0.5 and age < TREE_BURN * 0.8:
+			var s: Dictionary = _recent_tree[i]
+			out.append({kind = &"fire", id = -i - 1, position = s.position + Vector3.UP * s.height * 0.4, strength = 1.2, size = 4.0, reach = 60.0, pitch = 0.82})
+	return out
+
+
 func is_active() -> bool:
 	return _pending > 0
 
@@ -254,6 +278,7 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_ENTER_WORLD:
 			add_to_group(&"heat_field")
+			add_to_group(&"sound_source")
 			add_to_group(&"weather_listener")
 			_ready_to_draw = DisplayServer.get_name() != "headless"
 			if not Engine.is_editor_hint():

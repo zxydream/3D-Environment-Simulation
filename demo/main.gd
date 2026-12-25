@@ -6,6 +6,7 @@ extends Node3D
 @export var ball: RigidBody3D
 @export var camera: Camera3D
 @export var hud: CanvasLayer
+@export var sound: AmbientSound3D
 @export var roamers: Array[Node3D] = []
 @export var ground: Node3D
 
@@ -36,6 +37,7 @@ func _ready() -> void:
 	get_window().size_changed.connect(_fit_window)
 	_fit_window()
 	_density = field.density
+	sound.wind = field.wind.strength * 9.0
 	_add_prop(ball, Color(0.78, 0.20, 0.10), Color(0.84, 0.80, 0.72), Color(1.0, 0.42, 0.12))
 	_add_prop(roamers[0], Color(0.10, 0.28, 0.55), Color(0.82, 0.82, 0.78), Color(0.15, 0.45, 1.0))
 	_add_prop(roamers[1], Color(0.52, 0.33, 0.18), Color(0.72, 0.54, 0.35), Color.BLACK)
@@ -69,6 +71,7 @@ func _build_panel() -> void:
 	hud.add_slider(&"strength", "风力", 0.0, 1.6, field.wind.strength)
 	hud.add_slider(&"gust", "阵风", 0.0, 2.0, field.wind.gust)
 	hud.add_slider(&"direction", "风向", 0.0, 360.0, field.wind.direction, "%.0f°")
+	hud.add_slider(&"volume", "音量", 0.0, 2.0, sound.volume)
 	hud.add_title("互动")
 	hud.add_slider(&"recovery", "恢复时间", 1.0, 40.0, field.recovery_time, "%.0f 秒")
 	hud.add_check(&"roamers", "自动巡游的物体", true)
@@ -155,7 +158,10 @@ func _on_setting(id: StringName, v: float) -> void:
 				_grow.kill()
 			field.density = v
 		&"hour": day.hour = v
-		&"strength": field.wind.strength = v
+		&"strength":
+			field.wind.strength = v
+			sound.wind = v * 9.0
+		&"volume": sound.volume = v
 		&"gust": field.wind.gust = v
 		&"direction": field.wind.direction = v
 		&"recovery": field.recovery_time = v

@@ -1,5 +1,5 @@
 extends Node3D
-## 天气演示：SkyWeather3D 带动草地、河流、树林和火一起变化。五个插件互不依赖，放进同一个场景就会自动配合。
+## 天气演示：SkyWeather3D 带动草地、河流、树林、火和声音一起变化。六个插件互不依赖，放进同一个场景就会自动配合。
 
 @export var sky: SkyWeather3D
 @export var river: River3D
@@ -7,6 +7,7 @@ extends Node3D
 @export var forest: TreeField3D
 @export var heat: HeatField3D
 @export var campfire: Campfire3D
+@export var sound: AmbientSound3D
 @export var landscape: Node3D
 @export var ball: RigidBody3D
 @export var camera: Camera3D
@@ -65,6 +66,8 @@ func _build_panel() -> void:
 	hud.add_slider(&"leaves", "树叶", 0.0, 1.0, forest.leaf_amount)
 	hud.add_title("火与温度")
 	hud.add_buttons({&"ignite": "点火", &"campfire": "篝火", &"restore": "恢复草木"})
+	hud.add_title("声音")
+	hud.add_slider(&"volume", "音量", 0.0, 2.0, sound.volume)
 	hud.add_title("画面")
 	hud.add_style(STYLES, 0)
 	hud.add_quality(PackedStringArray(["低", "中", "高"]), sky.quality)
@@ -114,6 +117,7 @@ func _on_setting(id: StringName, v: float) -> void:
 		&"forest": forest.visible = v > 0.5
 		&"autumn": forest.autumn = v
 		&"leaves": forest.leaf_amount = v
+		&"volume": sound.volume = v
 		&"auto": sky.auto_change = 1.0 if v > 0.5 else 0.0
 
 

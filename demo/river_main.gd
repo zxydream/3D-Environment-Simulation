@@ -8,6 +8,7 @@ extends Node3D
 @export var ball: RigidBody3D
 @export var camera: Camera3D
 @export var hud: CanvasLayer
+@export var sound: AmbientSound3D
 @export var rocks: Array[Node3D] = []
 @export var drifters: Array[RigidBody3D] = []
 
@@ -78,6 +79,7 @@ func _build_panel() -> void:
 	hud.add_title("环境")
 	hud.add_slider(&"hour", "时刻", 6.2, 17.9, day.hour, "%.1f 时")
 	hud.add_slider(&"density", "草的密度", 0.0, 2.0, field.density, "%.1f 倍")
+	hud.add_slider(&"volume", "音量", 0.0, 2.0, sound.volume)
 	hud.add_check(&"rain", "下雨", false)
 	hud.add_buttons({&"bench": "性能测试"})
 	hud.add_buttons({&"meadow": "← 草地", &"weather": "天气 →"})
@@ -132,6 +134,7 @@ func _on_setting(id: StringName, v: float) -> void:
 		&"foam": river.look.foam = v
 		&"hour": day.hour = v
 		&"density": field.density = v
+		&"volume": sound.volume = v
 		&"rain": _set_rain(v > 0.5)
 
 
