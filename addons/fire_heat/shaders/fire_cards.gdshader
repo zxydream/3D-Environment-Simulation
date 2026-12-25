@@ -101,10 +101,10 @@ void fragment() {
 		} else {
 			cover = smoothstep(0.12, 0.44, v) * v_kind.z;
 			float hot = smoothstep(0.25, 1.05, v);
-			color = mix(vec3(0.95, 0.13, 0.012), vec3(1.0, 0.42, 0.06), smoothstep(0.0, 0.45, hot));
+			color = mix(vec3(1.0, 0.20, 0.015), vec3(1.0, 0.42, 0.06), smoothstep(0.0, 0.45, hot));
 			color = mix(color, vec3(1.0, 0.70, 0.25), smoothstep(0.45, 1.0, hot));
-			color *= gain * (0.40 + 0.75 * hot) * cover;
-			cover *= 0.80;      // 盖住身后的大半，重叠再多也不会一片白
+			color *= gain * mix(0.62, 1.0, smoke_light) * (0.50 + 0.65 * hot) * cover;      // 夜里压暗一些，否则中心一片白
+			cover *= 0.90;      // 盖住身后的大半，重叠再多也不会一片白
 		}
 	} else if (v_kind.x < 1.5) {
 		float r = length(vec2(x, y * 2.0 - 1.0));

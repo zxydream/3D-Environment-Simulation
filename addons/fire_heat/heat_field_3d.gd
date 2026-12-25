@@ -502,7 +502,7 @@ func _burn_grass(i: int) -> void:
 	if _luck(i, 5) < tier.every:
 		var s := cell_size * (1.15 + 0.75 * _luck(i, 6))
 		var off := Vector3(_luck(i, 7) - 0.5, 0.0, _luck(i, 8) - 0.5) * cell_size
-		_cards.add(Cards.Kind.FLAME, at + off, s, s * (0.95 + 0.6 * _fuel[i]), start - _epoch, FLAME * (0.8 + 0.4 * _luck(i, 9)), _luck(i, 10))
+		_cards.add(Cards.Kind.FLAME, at + off - Vector3.UP * 0.22 * s, s, s * (1.15 + 0.6 * _fuel[i]), start - _epoch, FLAME * (0.8 + 0.4 * _luck(i, 9)), _luck(i, 10))
 	if smoke and _luck(i, 11) < 0.10 * cell_size / 0.5:
 		_cards.add(Cards.Kind.SMOKE, at + Vector3.UP * 0.4, 1.3, 6.0, start - _epoch, 9.0, _luck(i, 12))
 	if _luck(i, 13) < 0.12:
@@ -606,7 +606,7 @@ func _dress_tree(i: int, shape: Dictionary, start: float) -> void:
 		var r := maxf(wide * 0.95 - s * 0.30, 0.0) * sqrt(_luck(i, 50 + k)) + 0.08
 		var p: Vector3 = shape.position + Vector3(cos(a) * r, y - 0.35 * s, sin(a) * r)
 		# 和叶子一起烧完；树干上的火再多留一会儿
-		var burn := (7.0 if wide > 0.3 else 15.0) * (0.85 + 0.3 * _luck(i, 60 + k))
+		var burn := (8.0 if wide > 0.3 else 15.0) * (0.85 + 0.3 * _luck(i, 60 + k))
 		_tree_cards.add(Cards.Kind.FLAME, p, s, s * 1.7, start + u * 5.0, burn, _luck(i, 70 + k))
 	if smoke:
 		for k in 1 + int(quality):
