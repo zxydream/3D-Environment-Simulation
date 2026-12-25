@@ -15,10 +15,10 @@ uniform float radius = 5.0;           // 包住整棵树的球
 uniform vec3 shadow_tint : source_color = vec3(0.42, 0.50, 0.66);
 
 varying vec4 v_light;                 // 只在 fragment 里写
-varying flat vec4 v_state;            // 真实阴影的比重，剩多少叶子，开了多少花，细枝的疏密纹理重复几次
+varying flat float v_real;            // 真实阴影的比重
 varying flat vec4 v_rnd;
 varying flat vec3 v_weights;
-varying flat vec3 v_which;            // 树的变体，出现程度，随机色调
+varying flat vec4 v_which;            // 树的变体，出现程度，随机色调，在屏幕上有多少像素高（以 2 为底的对数）
 varying vec4 v_q01;                   // 在三张照片里各自的位置，0..1 之外没有画面
 varying vec2 v_q2;
 varying flat vec4 v_cell;             // 第一张照片的格子，第二张相对它的偏移
@@ -91,23 +91,26 @@ void vertex() {
 		// 往镜头方向挪一点，不会被自己脚下的坡挡住
 		VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
 		NORMAL = vec3(0.0, 0.0, 1.0);
-		v_which = vec3(INSTANCE_CUSTOM.x, shown, INSTANCE_CUSTOM.y);
+		float tall = radius * grown * abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y / (ortho ? 1.0 : dist);
+		v_which = vec4(INSTANCE_CUSTOM.x, shown, INSTANCE_CUSTOM.y, log2(max(tall, 1.0)));
 		v_turn = vec4(turn[0].x, turn[0].z, turn[2].x, turn[2].z);
-		float bloomed = tree_bloom(v_rnd);
-		// 细枝一撮撮的大小跟着屏幕走，约两三个像素：再细就会闪，再粗就成了墨点。按 2 的倍数跳，走近时不会一直滑动
-		float tall = radius * grown * PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y / (ortho ? 1.0 : dist);
-		float tufts = exp2(clamp(floor(log2(max(tall, 1.0) / 64.0) + v_rnd.g), 0.0, 3.0));
-		v_state = vec4(1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist), tree_foliage(v_rnd, bloomed), bloomed, tufts);
+		v_real = 1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist);
 	}
 }
 
 void fragment() {
+	float left = 1.0;                    // 剩多少叶子
+	float bloomed = 0.0;                 // 开了多少花
+	if (leaf_amount < 1.0) {             // 花只在叶子长齐之前开
+		bloomed = tree_bloom(v_rnd);
+		left = tree_foliage(v_rnd, bloomed);
+	}
 	vec3 at0 = vec3((v_cell.xy + v_q01.xy) / FRAMES, v_which.x);
 	vec3 at1 = vec3((v_cell.xy + v_cell.zw + v_q01.zw) / FRAMES, v_which.x);
 	vec3 at2 = vec3((v_cell.xy + 1.0 + v_q2) / FRAMES, v_which.x);
 	vec3 w = v_weights * vec3(inside(v_q01.xy), inside(v_q01.zw), inside(v_q2));
 	vec4 s = vec4(0.0);
-	if (v_state.y > 0.0) {
+	if (left > 0.0) {
 		s = texture(shot_map, at0) * w.x + texture(shot_map, at1) * w.y;
 		if (v_weights.z > 0.0) {
 			s += texture(shot_map, at2) * w.z;
@@ -123,22 +126,23 @@ void fragment() {
 		burn = v_burn.x - v_burn.y * 5.0 - grain * 3.0;
 		fallen = step(3.5, burn) * step(0.5, leafy);
 	}
-	if (v_state.y <= 0.0) {
+	if (left <= 0.0) {
 		fallen = 1.0;
-	} else if (v_state.y < 1.0) {
+	} else if (left < 1.0) {
 		// 树冠前后有好几层叶子，落掉一半时，看上去大部分还遮着
 		float clump = textureLod(noise_map, v_q01.xy * 2.1 + v_rnd.yz, 0.0).b;
-		fallen = max(fallen, leafy * smoothstep(-0.05, 0.05, clump - sqrt(v_state.y) * 1.1 + 0.05));
+		fallen = max(fallen, leafy * smoothstep(-0.05, 0.05, clump - sqrt(left) * 1.1 + 0.05));
 	}
-	if (has_bare && (v_state.y < 1.0 || v_burn.x > 0.0)) {
-		vec2 b = texture(shot_bare, at0).rg * w.x + texture(shot_bare, at1).rg * w.y;
-		if (v_weights.z > 0.0) {
-			b += texture(shot_bare, at2).rg * w.z;
-		}
-		// 细枝在远处不到一个像素宽：画成一小撮一小撮的，盖住的面积等于覆盖率的平方，树冠边缘疏、枝干实，不会糊成一团
-		float tuft = textureLod(noise_map, v_q01.xy * v_state.w + v_rnd.xz, 0.0).g - 0.5;
+	if (has_bare && (left < 1.0 || v_burn.x > 0.0)) {
+		// 细枝在远处不到一个像素宽：画成一小撮一小撮的，盖住的面积比覆盖率略小，树冠边缘疏、枝干实，不会糊成一团。
+		// 一撮约两三个像素：再细就会闪，再粗就成了墨点。大小按 2 的倍数跳，走近时不会一直滑动
+		vec2 speck = textureLod(noise_map, v_q01.xy * exp2(clamp(floor(v_which.w - 6.0 + v_rnd.g), 0.0, 3.0)) + v_rnd.xz, 0.0).rg;
+		float tuft = speck.g - 0.5;
+		// 三张照片不混合，每一撮按比重挑一张：细枝本来就碎，看不出差别，采样少一半多
+		vec4 pick = speck.r < v_weights.x ? vec4(at0, inside(v_q01.xy)) : (speck.r < v_weights.x + v_weights.y ? vec4(at1, inside(v_q01.zw)) : vec4(at2, inside(v_q2)));
+		vec2 b = textureLod(shot_bare, pick.xyz, log2(float(textureSize(shot_bare, 0).x) / FRAMES) - v_which.w).rg * pick.w;
 		float gone = smoothstep(0.5, 3.5, burn);      // 着火以后细枝先烧光，只剩粗的枝干
-		float thick = sat((b.g * b.g - 0.5 + tuft * min((1.0 - b.g) * 4.0, 1.0) * (1.0 - gone) - 0.3 * gone) * 3.0 + 0.5);      // 边缘收紧，各种渲染器的粗细才一致
+		float thick = sat((b.g * sqrt(b.g) - 0.5 + tuft * min((1.0 - b.g) * 4.0, 1.0) * (1.0 - gone) - 0.3 * gone) * 3.0 + 0.5);      // 边缘收紧，各种渲染器的粗细才一致
 		b *= thick / max(b.g, 1e-3);
 		s = mix(s, vec4(b.r, 0.0, b.g * 0.85, b.g), fallen);
 	} else {
@@ -150,7 +154,7 @@ void fragment() {
 	}
 	// 光枝没有拍法线：一根根圆枝条受光很平均，当作朝着镜头、略微朝上
 	vec3 n = normalize(INV_VIEW_MATRIX[2].xyz * 0.6 + vec3(0.0, 0.7, 0.0));
-	if (v_state.y > 0.0) {
+	if (left > 0.0) {
 		vec2 q = texture(shot_normal, at0).rg * w.x + texture(shot_normal, at1).rg * w.y;
 		if (v_weights.z > 0.0) {
 			q += texture(shot_normal, at2).rg * w.z;
@@ -176,19 +180,19 @@ void fragment() {
 	float ao = sat(s.b);
 #ifdef LOOK_TOON
 	float tone = floor(sat(s.r * 0.35 + 0.25 + sat(n.y * 0.5 + 0.5) * 0.5) * 4.0 + 0.5) / 4.0;
-	vec3 c = leaf_color(tone, v_rnd, mix(ao, 0.8, 0.6), 0.5, v_state.z, OUTPUT_IS_SRGB) * 1.25;
+	vec3 c = leaf_color(tone, v_rnd, mix(ao, 0.8, 0.6), 0.5, bloomed, OUTPUT_IS_SRGB) * 1.25;
 #elif defined(LOOK_LOW_POLY)
-	vec3 c = leaf_color(0.35 + 0.3 * sat(n.y), v_rnd, ao, 0.5, v_state.z, OUTPUT_IS_SRGB) * 1.15;
+	vec3 c = leaf_color(0.35 + 0.3 * sat(n.y), v_rnd, ao, 0.5, bloomed, OUTPUT_IS_SRGB) * 1.15;
 #else
-	vec3 c = leaf_color(s.r, v_rnd, ao, 0.5, v_state.z, OUTPUT_IS_SRGB) * 0.91;
+	vec3 c = leaf_color(s.r, v_rnd, ao, 0.5, bloomed, OUTPUT_IS_SRGB) * 0.91;
 #endif
 	c = mix(mix(to_linear(bark_dark, OUTPUT_IS_SRGB), to_linear(bark_light, OUTPUT_IS_SRGB), s.r) * mix(0.85, 1.12, v_rnd.g) * brightness, c, leafy);
 	c *= mix(vec3(1.0), vec3(0.64, 0.68, 0.60), wetness);
 	c = mix(c, vec3(0.022, 0.018, 0.015), char);
 	float snow = (1.0 - char * leafy) * mix(0.55, 1.0, leafy) * snow_on(n - vec3(0.0, 0.40 * (1.0 - leafy), 0.0), ao, sat(s.r * 0.7 + 0.15));
 	ALBEDO = from_linear(mix(c, snow_color(OUTPUT_IS_SRGB), snow), OUTPUT_IS_SRGB);
-	v_light = vec4(ao, v_state.x, leafy, snow);
-	BACKLIGHT = leaf_through(c, v_state.z, OUTPUT_IS_SRGB) * (translucency * mix(0.25, 1.0, ao) * 0.8 * leafy * (1.0 - snow) * (1.0 - char));
+	v_light = vec4(ao, v_real, leafy, snow);
+	BACKLIGHT = leaf_through(c, bloomed, OUTPUT_IS_SRGB) * (translucency * mix(0.25, 1.0, ao) * 0.8 * leafy * (1.0 - snow) * (1.0 - char));
 	ROUGHNESS = mix(mix(0.7, 0.4, wetness), 0.9, snow);
 	SPECULAR = mix(0.14, 0.5, wetness) * ao;
 	AO = mix(0.30, 1.0, ao) * 0.9;

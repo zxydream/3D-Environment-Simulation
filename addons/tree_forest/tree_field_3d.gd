@@ -1069,7 +1069,7 @@ func _update_season(force := false) -> void:
 		autumn = maxf(autumn, smoothstep(2.05, 2.70, now)),
 		leaves = leaf_amount * smoothstep(0.15, 0.72, now) * (1.0 - smoothstep(2.45, 2.98, now)),
 		spring = 1.0 - smoothstep(0.45, 0.86, now),
-		bloom = smoothstep(0.14, 0.32, now) * (1.0 - smoothstep(0.55, 0.76, now)),
+		bloom = smoothstep(0.14, 0.32, now) * (1.0 - smoothstep(0.55, 0.70, now)),
 		falling = falling_leaves * smoothstep(2.25, 2.60, now) * (1.0 - smoothstep(2.90, 3.05, now)),
 		petals = falling_leaves * smoothstep(0.40, 0.58, now) * (1.0 - smoothstep(0.74, 0.84, now)),
 	}
