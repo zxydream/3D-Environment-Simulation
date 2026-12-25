@@ -17,6 +17,7 @@ varying flat vec3 v_which;            // 树的变体，出现程度，随机色
 varying vec4 v_q01;                   // 在三张照片里各自的位置，0..1 之外没有画面
 varying vec2 v_q2;
 varying flat vec4 v_cell;             // 第一张照片的格子，第二张相对它的偏移
+varying vec2 v_burn;                  // 这棵树烧了几秒，离地高度占树高的比例
 varying flat vec4 v_turn;             // 树的朝向（绕竖轴旋转），法线转回世界用
 
 vec3 frame_direction(vec2 cell) {
@@ -75,6 +76,7 @@ void vertex() {
 		vec3 world = middle + offset;
 		vec2 bend = trunk_bend(origin, v_rnd, TIME);
 		float h = max(world.y - origin.y, 0.0) / (tree_height * grown);
+		v_burn = vec2(burn_age(origin), h);
 		world.xz += bend * h * h;
 		// 往镜头方向挪一点，不会被自己脚下的坡挡住
 		VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
@@ -107,6 +109,16 @@ void fragment() {
 	n = normalize(vec3(n.x * v_turn.x + n.z * v_turn.z, n.y, n.x * v_turn.y + n.z * v_turn.w));
 	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
 	float leafy = sat(s.g);
+	float char = 0.0;
+	if (v_burn.x > 0.0) {
+		float grain = textureLod(noise_map, v_q01.xy * 2.3 + v_rnd.zw, 0.0).g;
+		float t = v_burn.x - v_burn.y * 5.0 - grain * 3.0;
+		if (leafy > 0.5 && t > 3.5) {
+			discard;
+		}
+		char = smoothstep(0.0, mix(6.0, 2.2, leafy), t);
+		EMISSION = from_linear(mix(ember_glow(t, grain), vec3(2.1, 0.55, 0.06) * smoothstep(0.3, 1.3, t), leafy), OUTPUT_IS_SRGB);
+	}
 	float ao = sat(s.b);
 #ifdef LOOK_TOON
 	float tone = floor(sat(s.r * 0.35 + 0.25 + sat(n.y * 0.5 + 0.5) * 0.5) * 4.0 + 0.5) / 4.0;
@@ -118,10 +130,11 @@ void fragment() {
 #endif
 	c = mix(mix(to_linear(bark_dark, OUTPUT_IS_SRGB), to_linear(bark_light, OUTPUT_IS_SRGB), s.r) * mix(0.85, 1.12, v_rnd.g) * brightness, c, leafy);
 	c *= mix(vec3(1.0), vec3(0.64, 0.68, 0.60), wetness);
-	float snow = snow_on(n - vec3(0.0, 0.40 * (1.0 - leafy), 0.0), ao, sat(s.r * 0.7 + 0.15));
+	c = mix(c, vec3(0.022, 0.018, 0.015), char);
+	float snow = (1.0 - char * leafy) * snow_on(n - vec3(0.0, 0.40 * (1.0 - leafy), 0.0), ao, sat(s.r * 0.7 + 0.15));
 	ALBEDO = from_linear(mix(c, snow_color(OUTPUT_IS_SRGB), snow), OUTPUT_IS_SRGB);
 	v_light = vec4(ao, v_real, leafy, snow);
-	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * mix(vec3(1.0), c * 4.0, sat(autumn)) * (translucency * mix(0.25, 1.0, ao) * 0.8 * leafy * (1.0 - snow));
+	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * mix(vec3(1.0), c * 4.0, sat(autumn)) * (translucency * mix(0.25, 1.0, ao) * 0.8 * leafy * (1.0 - snow) * (1.0 - char));
 	ROUGHNESS = mix(mix(0.7, 0.4, wetness), 0.9, snow);
 	SPECULAR = mix(0.14, 0.5, wetness) * ao;
 	AO = mix(0.30, 1.0, ao) * 0.9;

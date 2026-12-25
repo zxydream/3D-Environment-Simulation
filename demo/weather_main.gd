@@ -1,10 +1,12 @@
 extends Node3D
-## 天气演示：SkyWeather3D 带动草地、河流和树林一起变化。四个插件互不依赖，放进同一个场景就会自动配合。
+## 天气演示：SkyWeather3D 带动草地、河流、树林和火一起变化。五个插件互不依赖，放进同一个场景就会自动配合。
 
 @export var sky: SkyWeather3D
 @export var river: River3D
 @export var field: GrassField3D
 @export var forest: TreeField3D
+@export var heat: HeatField3D
+@export var campfire: Campfire3D
 @export var landscape: Node3D
 @export var ball: RigidBody3D
 @export var camera: Camera3D
@@ -21,6 +23,7 @@ const STYLES: PackedStringArray = ["写实", "旷野卡通"]
 var _stat_time := 0.0
 var _frame_ms := 16.0
 var _testing := false
+var _notice := 0          # 第几条提示，用来判断过期的提示还该不该收起
 var _vsync := DisplayServer.VSYNC_ENABLED
 
 
@@ -60,12 +63,14 @@ func _build_panel() -> void:
 	hud.add_check(&"forest", "显示树林", true)
 	hud.add_slider(&"autumn", "秋色", 0.0, 1.0, forest.autumn)
 	hud.add_slider(&"leaves", "树叶", 0.0, 1.0, forest.leaf_amount)
+	hud.add_title("火与温度")
+	hud.add_buttons({&"ignite": "点火", &"campfire": "篝火", &"restore": "恢复草木"})
 	hud.add_title("画面")
 	hud.add_style(STYLES, 0)
 	hud.add_quality(PackedStringArray(["低", "中", "高"]), sky.quality)
 	hud.add_buttons({&"bench": "性能测试"})
 	hud.add_buttons({&"meadow": "← 草地", &"river": "← 河流"})
-	hud.set_tips("WASD 滚动小球　空格 跳跃　拖动 旋转视角（往下拖可以仰望天空）　滚轮 缩放　1–7 切换天气　T 打闪　P 性能测试　Tab 收起面板")
+	hud.set_tips("WASD 滚动小球　空格 跳跃　拖动 旋转视角（往下拖可以仰望天空）　滚轮 缩放　1–7 切换天气　F 点火　C 篝火　T 打闪　P 性能测试　Tab 收起面板")
 	hud.setting_changed.connect(_on_setting)
 	hud.quality_picked.connect(set_quality)
 	hud.style_picked.connect(set_style)
@@ -78,16 +83,19 @@ func set_quality(i: int) -> void:
 	river.quality = i as River3D.Quality
 	field.quality = i as GrassField3D.Quality
 	forest.quality = i as TreeField3D.Quality
+	heat.quality = i as HeatField3D.Quality
 	hud.select_quality(i)
 
 
-## 四个插件各有各的风格参数，这里把它们一起换掉，再让演示用的石头、远山和小球配套。
+## 几个插件各有各的风格参数，这里把它们一起换掉，再让演示用的石头、远山和小球配套。
 func set_style(i: int) -> void:
 	var toon := i == 1
 	sky.style = SkyWeather3D.Style.TOON if toon else SkyWeather3D.Style.REALISTIC
 	field.style = GrassField3D.Style.TOON_FIELD if toon else GrassField3D.Style.MEADOW
 	forest.style = TreeField3D.Style.TOON if toon else TreeField3D.Style.REALISTIC
 	river.style = River3D.Style.TOON if toon else River3D.Style.CLEAR_STREAM
+	heat.look = i
+	campfire.look = i
 	for m: ShaderMaterial in [rocks[0].material, landscape.mountain_material]:
 		m.set_shader_parameter(&"look", i)
 	hud.select_style(i)
@@ -112,6 +120,9 @@ func _on_setting(id: StringName, v: float) -> void:
 func _on_action(id: StringName) -> void:
 	match id:
 		&"bolt": sky.strike_lightning(randf_range(500.0, 1400.0))
+		&"ignite": _ignite()
+		&"campfire": campfire.lit = not campfire.lit
+		&"restore": heat.restore()
 		&"bench": run_benchmark()
 		&"meadow": get_tree().change_scene_to_file("res://demo/main.tscn")
 		&"river": get_tree().change_scene_to_file("res://demo/river.tscn")
@@ -126,6 +137,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	match key:
 		KEY_SPACE: _jump()
 		KEY_R: ball.respawn()
+		KEY_F: _ignite()
+		KEY_C: _on_action(&"campfire")
 		KEY_T: _on_action(&"bolt")
 		KEY_TAB: hud.toggle_panels()
 		KEY_P: run_benchmark()
@@ -137,6 +150,30 @@ func _jump() -> void:
 		ball.linear_velocity.y = 3.6
 	else:
 		ball.jump()
+
+
+## 点着小球前面一米多的草。雪地和雨里点不着，要说明原因，不然像是按键坏了。
+func _ignite() -> void:
+	var ahead := -camera.global_basis.z
+	ahead.y = 0.0
+	var spot := ball.global_position + ahead.normalized() * 1.4
+	if heat.ignite(spot):
+		return
+	if sky.state.rain > heat.rain_to_douse:
+		_tell("雨太大，点不着")
+	elif sky.snow_cover > 0.3:
+		_tell("草被雪盖住了，点不着。篝火（C）可以把雪化开")
+	else:
+		_tell("这里没有可以烧的草")
+
+
+func _tell(text: String) -> void:
+	_notice += 1
+	var mine := _notice
+	hud.notify_text(text)
+	await get_tree().create_timer(2.0).timeout
+	if mine == _notice and not _testing:
+		hud.notify_text("")
 
 
 func _physics_process(_delta: float) -> void:
@@ -161,9 +198,10 @@ func _process(delta: float) -> void:
 	var vp := get_viewport().get_viewport_rid()
 	hud.show_value(&"hour", sky.time_of_day, "%02d:%02d" % [int(sky.time_of_day), int(fposmod(sky.time_of_day, 1.0) * 60.0)])
 	hud.set_stats("%d FPS" % roundi(1000.0 / maxf(_frame_ms, 0.01)),
-			"GPU %.2f ms · CPU %.2f ms\n地面湿度 %d%% · 积水 %d%% · 积雪 %d%%\n风速 %.1f 米/秒 · 绘制调用 %d" % [
+			"GPU %.2f ms · CPU %.2f ms\n气温 %.0f℃ · 河面结冰 %d%%\n地面湿度 %d%% · 积水 %d%% · 积雪 %d%%\n风速 %.1f 米/秒 · 绘制调用 %d" % [
 				RenderingServer.viewport_get_measured_render_time_gpu(vp),
 				RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu(),
+				sky.temperature, roundi(river.get_ice() * 100.0),
 				roundi(sky.wetness * 100.0), roundi(sky.puddles * 100.0), roundi(sky.snow_cover * 100.0), sky.get_wind().length(),
 				RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)])
 
@@ -203,6 +241,14 @@ func run_benchmark() -> void:
 		lines.append("晴，%s　帧 %.2f ms　GPU %.2f ms" % ["有树" if on else "没有树", m.x, m.y])
 	forest.visible = had
 	lines.append("树 %d 棵" % forest.get_tree_count())
+	# 草地大片着火的时候
+	heat.restore()
+	for p: Vector2 in [Vector2(-1, 6), Vector2(-6, 9), Vector2(2, 9), Vector2(-4, 3.5)]:
+		heat.ignite(Vector3(p.x, 0.0, p.y), 1.2)
+	await get_tree().create_timer(5.0).timeout
+	var burning := await _measure()
+	lines.append("晴，%d 格草在烧　帧 %.2f ms　GPU %.2f ms" % [heat.get_statistics().burning, burning.x, burning.y])
+	heat.restore()
 	DisplayServer.window_set_vsync_mode(_vsync)
 	camera.set_process(true)
 	field.adaptive = adapt

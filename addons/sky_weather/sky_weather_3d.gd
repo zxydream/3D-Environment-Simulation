@@ -105,6 +105,8 @@ const VOLUME := preload("textures/cloud_noise.png")
 @export_range(0.0, 1.0, 0.01) var cloud_shadow := 0.6
 ## 地面打湿、变干、积雪、化雪的快慢。1 时，大雨约 25 秒湿透，雪约 1 分钟盖住地面。
 @export_range(0.0, 20.0, 0.1, "or_greater") var surface_speed := 1.0
+## 气温由纬度、季节、昼夜和天气算出，这里整体加减几度。下雪时气温总会降到零下。
+@export_range(-40.0, 40.0, 0.5, "suffix:℃") var temperature_offset := 0.0
 
 @export_group("雨雪")
 ## 雨丝和雪花的数量倍率。
@@ -149,6 +151,8 @@ var wetness := 0.0
 var puddles := 0.0
 ## 积雪的厚度（0–1）。
 var snow_cover := 0.0
+## 此刻的气温（℃）。只读。零下时积雪不化，河流插件的河面会结冰。
+var temperature := 18.0
 
 var _from := WeatherPreset.new()
 var _to: WeatherPreset
@@ -203,6 +207,7 @@ var _listeners := 0
 var _cover: ShaderMaterial                  # 蒙在 weather_surface 组的物体上的雨水和积雪
 var _covering := false
 var _cover_check := 0.0
+var _heat := {}                             # 热力图，见 HeatField3D
 var _movers := {}                           # 会动的物体上的积雪：MeshInstance3D -> {turn, cap, amount, sent}
 
 
@@ -239,6 +244,7 @@ func jump_to(w: Weather) -> void:
 	puddles = clampf(state.rain * 1.6, 0.0, 1.0)
 	snow_cover = 1.0 if state.snow > 0.0 else 0.0
 	refresh()
+	temperature = _air_temperature()
 
 
 ## 各种天气的显示名称，顺序与 Weather 一致，方便做菜单。最后一项"自定义"不包含在内。
@@ -263,6 +269,21 @@ func is_night() -> bool:
 func is_winter() -> bool:
 	var d := posmod(day_of_year + (0 if latitude >= 0.0 else 183), 365)
 	return d < 65 or d > 330
+
+
+## 气温应该是多少度：热带常年炎热，纬度越高四季越分明；午后最热，黎明前最冷；晴天的昼夜温差更大。
+func _air_temperature() -> float:
+	var far := absf(latitude)
+	var season := sin(TAU * (day_of_year - 110.0) / 365.0) * (1.0 if latitude >= 0.0 else -1.0)
+	var t := 27.0 - far * 0.42 + far * 0.32 * season
+	t += (2.0 + 3.5 * state.sunlight) * cos(TAU * (time_of_day - 15.0) / 24.0) - 3.0 * state.rain
+	# 下雪说明来了一股冷空气，不管什么季节都降到零下
+	return lerpf(t, minf(t, -4.0 - 4.0 * state.snow), smoothstep(0.0, 0.25, state.snow)) + temperature_offset
+
+
+## 天有多亮（0–1）。没有自发光的烟、灰尘用它来调亮度。
+func _daylight() -> float:
+	return 0.03 + 0.97 * smoothstep(-6.0, 12.0, _sun_height()) * (0.4 + 0.6 * state.sunlight)
 
 
 ## 此刻的风（含阵风），单位米/秒。
@@ -310,6 +331,8 @@ func _notification(what: int) -> void:
 				_to = _load_weather(weather as Weather)
 			state.blend(_to, _to, 1.0)
 			_build()
+			temperature = _air_temperature()
+			add_to_group(&"heat_listener")
 			set_process(true)
 		NOTIFICATION_EXIT_TREE:
 			_cover_surfaces(false)
@@ -805,6 +828,7 @@ func _update_surface(delta: float) -> void:
 	_bow = lerpf(_bow, bow * _sun_seen, 1.0 - exp(-delta * 0.4))
 	var k := delta * surface_speed
 	var drying := 0.25 + 0.75 * state.sunlight * maxf(_sun_dir.y, 0.0)
+	temperature = lerpf(temperature, _air_temperature(), 1.0 - exp(-k / 14.0))
 	if state.rain > 0.0:
 		wetness = minf(wetness + k * (0.01 + state.rain) / 25.0, 1.0)
 		puddles = minf(puddles + k * state.rain / 45.0, 1.0)
@@ -816,7 +840,7 @@ func _update_surface(delta: float) -> void:
 	if state.snow > 0.0:
 		snow_cover = minf(snow_cover + k * state.snow / 60.0, 1.0)
 	elif snow_cover > 0.0:
-		var melting := k * (0.2 + drying) / 100.0
+		var melting := k * (0.2 + drying) / 100.0 * smoothstep(-2.0, 3.0, temperature)      # 零下时雪不化
 		snow_cover = maxf(snow_cover - melting, 0.0)
 		wetness = minf(wetness + melting * 2.0, 1.0)      # 雪化成水
 
@@ -883,6 +907,7 @@ func _tell_listeners() -> void:
 	var now := {
 		rain = state.rain, snow = state.snow, wetness = wetness, puddles = puddles, snow_cover = snow_cover,
 		wind_direction = wind_direction, wind_speed = state.wind, gust = state.gust,
+		temperature = snappedf(temperature, 0.1), daylight = snappedf(_daylight(), 0.02),
 	}
 	var count := get_tree().get_node_count_in_group(&"weather_listener")
 	var fresh := count != _listeners    # 刚加进来的节点也要知道现在的天气
@@ -938,6 +963,18 @@ func _turn_snow(delta: float) -> void:
 			mesh.set_instance_shader_parameter(&"snow_cap", now)
 
 
+## 由 HeatField3D 调用：火烤化的地方，物体上的雪也化掉。
+func _on_heat(heat: Dictionary) -> void:
+	_heat = heat
+	_push_heat()
+
+
+func _push_heat() -> void:
+	if _cover:
+		_cover.set_shader_parameter(&"heat_map", _heat.get("map"))
+		_cover.set_shader_parameter(&"heat_window", _heat.get("window", Vector4.ZERO))
+
+
 func _track_snow(mesh: GeometryInstance3D) -> void:
 	if _movers.has(mesh):
 		return
@@ -959,6 +996,7 @@ func _cover_surfaces(on: bool) -> void:
 		_cover.render_priority = -20      # 先于水面绘制：没在水里的部分才不会浮到水面上来
 		_cover.set_shader_parameter(&"noise_map", NOISE)
 		_cover.set_shader_parameter(&"ground_map", _drops.probe.texture)
+		_push_heat()
 	var waters := get_tree().get_nodes_in_group(&"water_surface")
 	for node in get_tree().get_nodes_in_group(&"weather_surface"):
 		var parts := node.find_children("*", "GeometryInstance3D", true, false)

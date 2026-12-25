@@ -11,6 +11,7 @@ uniform vec3 shadow_tint : source_color = vec3(0.42, 0.50, 0.66);
 varying vec4 v_rnd;
 varying vec4 v_data;           // 遮蔽，粗细，近处细节，真实阴影比重
 varying vec3 v_along;
+varying float v_burn;
 
 void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
@@ -24,6 +25,7 @@ void vertex() {
 	float h = max(CUSTOM0.y, 0.0) / tree_height;
 	world += vec3(bend.x, -dot(bend, bend) * 0.5 / tree_height, bend.y) * h * h;
 	world += limb_sway(COLOR.r, COLOR.g / 0.6, bend, TIME);
+	v_burn = burn_age(origin) - max(CUSTOM0.y, 0.0) / tree_height * 5.0;
 	v_data = vec4(COLOR.b, COLOR.a, 1.0 - smoothstep(12.0, 26.0, dist), 1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist));
 	NORMAL = normalize(mat3(VIEW_MATRIX) * mat3(MODEL_MATRIX) * NORMAL);
 	VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
@@ -62,6 +64,10 @@ void fragment() {
 	vec3 c = to_linear(bark_color(0.0), OUTPUT_IS_SRGB);
 	c = mix(c, to_linear(bark_color(1.0), OUTPUT_IS_SRGB), tone) * mix(0.85, 1.12, v_rnd.g) * brightness;
 	c *= mix(1.0, 0.55, wetness);
+	if (v_burn > 0.0) {
+		c = mix(c, vec3(0.030, 0.026, 0.023) * (0.5 + tone), smoothstep(0.0, 6.0, v_burn));
+		EMISSION = from_linear(ember_glow(v_burn, tex.a * 0.5 + (1.0 - tex.b) * 0.5), OUTPUT_IS_SRGB);
+	}
 	float snow = snow_on(n_world - vec3(0.0, 0.40, 0.0), v_data.x, tex.a);
 	ALBEDO = from_linear(mix(c, snow_color(OUTPUT_IS_SRGB), snow), OUTPUT_IS_SRGB);
 	ROUGHNESS = mix(mix(0.92, 0.45, wetness), 0.9, snow);

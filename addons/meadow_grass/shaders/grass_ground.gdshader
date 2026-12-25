@@ -83,8 +83,8 @@ float open_sky(vec2 field_uv) {
 }
 
 // 该处的积雪：平缓的地方先白，陡坡上存不住
-float snow_at(float noise, float up) {
-	return smoothstep(0.0, 0.22, snow_cover * 1.25 - (1.0 - noise) * 0.95 * (1.0 - snow_cover * 0.6)) * smoothstep(0.45, 0.80, up) * step(0.001, snow_cover);
+float snow_at(float noise, float up, float cover) {
+	return smoothstep(0.0, 0.22, cover * 1.25 - (1.0 - noise) * 0.95 * (1.0 - cover * 0.6)) * smoothstep(0.45, 0.80, up) * step(0.001, cover);
 }
 
 // 雪先积在哪里：近处看细节，远处只看大块的疏密。只用一种大小的噪声，远看会露出整齐的重复
@@ -100,12 +100,38 @@ float shadow_lift(vec3 n, vec3 view, mat4 to_world, float dist) {
 	return 0.85 * smoothstep(0.12, 0.03, facing) * smoothstep(5.0, 16.0, dist);
 }
 
+// 草烧过以后的地面：先是一层黑灰，里面有几点余烬，冷了以后泛白
+// 两层方向、大小都不同的噪声叠在一起，看不出贴图在重复
+float ash_grain(vec2 p, float strands) {
+	float a = texture(noise_map, mat2(vec2(0.80, 0.60), vec2(-0.60, 0.80)) * p * 0.097).a;
+	float b = texture(noise_map, mat2(vec2(0.28, 0.96), vec2(-0.96, 0.28)) * p * 0.37 + 0.4).a;
+	return sat(a * 0.62 + b * 0.38 + strands);
+}
+
+vec3 ash_color(float grain, float age) {
+	return mix(vec3(0.016, 0.014, 0.012), vec3(0.115, 0.108, 0.100), smoothstep(0.42, 0.85, grain) * smoothstep(3.0, 13.0, age));
+}
+
+vec3 embers(float grain, float age) {
+	return vec3(2.2, 0.42, 0.04) * (smoothstep(0.62, 0.86, grain) * exp(-max(age, 0.0) * 0.42) * step(0.0, age));
+}
+
 void fragment() {
 	vec3 gn = normalize(v_normal);
+	vec2 heat = vec2(-1000.0, 0.0);
+	float charred = 0.0;
+	if (heat_window.z > 0.0) {
+		vec4 w = textureLod(noise_map, v_world.xz * 0.31, 0.0);
+		heat = heat_at(v_world.xz, w.ga - 0.5);
+		charred = smoothstep(-0.3, 1.0, heat.x) * smoothstep(0.35, 0.6, gn.y);
+	}
+	float snow_here = snow_cover * (1.0 - heat.y);
 	if (look > 0) {
 		// ---- 卡通与低多边形：颜色直接取草根的颜色，草和地面连成一片 ----
 		float dist = length(VERTEX) / view_zoom;
 		float planted = smoothstep(0.05, 0.75, texture(density_mask, v_field).r) * grass_cover * smoothstep(0.55, 0.80, gn.y) * grows_at(v_field);
+		float burnt = charred * smoothstep(0.02, 0.25, planted);
+		planted *= 1.0 - burnt;
 		float patch_a = textureLod(noise_map, v_world.xz * patch_scale, 0.0).b;
 		float patch_b = textureLod(noise_map, v_world.zx * patch_scale * 2.63 + 0.31, 0.0).b;
 		float offset = (patch_a * 0.65 + patch_b * 0.35 - 0.5) * tone_patch;
@@ -129,10 +155,16 @@ void fragment() {
 			surface = mix(surface, to_linear(layer_color, OUTPUT_IS_SRGB) * mix(0.90, 1.08, band_tone(grain, 3.0, fwidth(grain))), smoothstep(0.46, 0.54, beach));
 			surface *= mix(1.0, 0.72, smoothstep(0.46, 0.54, COLOR.g * layer_amount));
 		}
+		vec3 glow = vec3(0.0);
+		if (burnt > 0.0) {
+			float ash = ash_grain(v_world.xz, 0.0);
+			surface = mix(surface, ash_color(ash, heat.x) * 1.6, burnt);
+			glow = embers(ash, heat.x) * burnt;
+		}
 		if (wetness + snow_cover > 0.0) {
 			float open_air = open_sky(v_field);
 			surface *= mix(1.0, 0.74, wetness * open_air);
-			surface = mix(surface, vec3(0.82, 0.88, 0.97), snow_at(drifts(v_world.xz, grain, dist), gn.y) * (1.0 - COLOR.b * layer_amount) * open_air);
+			surface = mix(surface, vec3(0.82, 0.88, 0.97), snow_at(drifts(v_world.xz, grain, dist), gn.y, snow_here) * (1.0 - COLOR.b * layer_amount) * open_air);
 		}
 		ALBEDO = from_linear(surface, OUTPUT_IS_SRGB);
 		vec3 normal = look == 2 ? normalize(cross(dFdx(VERTEX), dFdy(VERTEX)) + vec3(0.0, 0.0, 1e-9)) : normalize((VIEW_MATRIX * vec4(gn, 0.0)).xyz);
@@ -144,7 +176,7 @@ void fragment() {
 			normal = normalize(up + (normal - up) * 2.6);
 		}
 		NORMAL = normal;
-		EMISSION = from_linear(to_linear(glow_color, OUTPUT_IS_SRGB) * (glow_touch * open * 0.12), OUTPUT_IS_SRGB);
+		EMISSION = from_linear(to_linear(glow_color, OUTPUT_IS_SRGB) * (glow_touch * open * 0.12) + glow, OUTPUT_IS_SRGB);
 		ROUGHNESS = 1.0;
 		SPECULAR = 0.0;
 	} else {
@@ -175,6 +207,8 @@ void fragment() {
 		}
 		float dist = length(VERTEX) / view_zoom;
 		float planted = smoothstep(0.05, 0.75, texture(density_mask, v_field).r) * grass_cover * grows_at(v_field);
+		float burnt = charred * smoothstep(0.02, 0.25, planted);
+		planted *= 1.0 - burnt;
 		// 越远越看不到草缝深处，地面逐渐接近草面的平均亮度
 		float shade = canopy_shade * planted * (1.0 - 0.6 * open) * mix(1.0, 0.45, smoothstep(3.0, 13.0, dist));
 
@@ -188,6 +222,11 @@ void fragment() {
 		float tuft = texture(noise_map, v_world.xz * 0.83 + 0.2).a;
 		albedo = mix(albedo, to_linear(canopy_color, OUTPUT_IS_SRGB) * brightness * mix(0.82, 1.18, patch_a) * mix(0.9, 1.1, fbm) * mix(0.70, 1.30, tuft), far);
 		shade *= 1.0 - far;
+		if (burnt > 0.0) {
+			float grain = ash_grain(v_world.xz, (strands - 0.25) * 0.5);
+			albedo = mix(albedo, ash_color(grain, heat.x), burnt * mix(0.80, 1.0, fbm));
+			EMISSION = from_linear(embers(grain, heat.x) * burnt, OUTPUT_IS_SRGB);
+		}
 
 		float wet = 0.0;
 		if (layer_amount > 0.0) {
@@ -227,7 +266,11 @@ void fragment() {
 			}
 		}
 		if (snow_cover > 0.0) {
-			float snow = snow_at(drifts(v_world.xz, fbm * 0.6 + strands * 0.8, dist), gn.y + bump.y) * exposed;
+			// 雪化开的地方，泥土是湿的
+			float thaw = heat.y * snow_cover * exposed;
+			albedo *= 1.0 - 0.42 * thaw;
+			rough = mix(rough, 0.45, thaw * 0.8);
+			float snow = snow_at(drifts(v_world.xz, fbm * 0.6 + strands * 0.8, dist), gn.y + bump.y, snow_here) * exposed;
 			albedo = mix(albedo, vec3(0.80, 0.85, 0.93), snow);
 			rough = mix(rough, 0.82, snow);
 			shine = mix(shine, 0.35, snow);

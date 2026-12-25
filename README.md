@@ -1,10 +1,10 @@
-# 3D Environment Simulation · 草地、河流、树林、天空与天气
+# 3D Environment Simulation · 草地、河流、树林、天气与火
 
-Godot 4.8 / Forward+。四个可以单独拷走的插件，加三个演示场景。打开项目按 **⌘B**（Windows / Linux 为 F5）运行，首次要编译着色器，约 2 秒。
+Godot 4.8 / Forward+。五个可以单独拷走的插件，加三个演示场景。打开项目按 **⌘B**（Windows / Linux 为 F5）运行，首次要编译着色器，约 2 秒。
 
 | 场景 | 内容 |
 |---|---|
-| `demo/weather.tscn`（默认） | 高山河谷，四个插件一起用：昼夜、七种天气、三千棵树，草、树和河跟着下雨、涨水、积雪 |
+| `demo/weather.tscn`（默认） | 高山河谷，五个插件一起用：昼夜、七种天气、三千棵树，草、树和河跟着下雨、涨水、积雪、结冰；可以点火烧草烧树，篝火融雪 |
 | `demo/main.tscn` | 10×10 米草地：风浪、压草轨迹、密度、8 种风格 |
 | `demo/river.tscn` | 20×14 米河谷：流动的河、漂浮物、涟漪、6 种风格，草自动避开水面 |
 
@@ -19,6 +19,7 @@ Godot 4.8 / Forward+。四个可以单独拷走的插件，加三个演示场景
 | 数字键 | 1–7 切换天气 | 1–4 画质 | 1–3 画质 |
 | 点击 | | 往点击处扔球 | 往水里扔球 |
 | Q / E | | 切换草地风格 | 切换河流风格，草和天空一起配套 |
+| F / C | F 点着小球前面的草，C 点燃或熄灭篝火 | | |
 | T / B | T 打一道闪 | B 冲击波 | |
 | P | 性能测试，约 13 秒 | 性能测试，约 10 秒 | 性能测试，单独列出河流的开销 |
 | R | 小球回到起点 | 同左 | 同左 |
@@ -30,12 +31,13 @@ Godot 4.8 / Forward+。四个可以单独拷走的插件，加三个演示场景
 addons/meadow_grass/   草地插件
 addons/river_water/    河流插件
 addons/tree_forest/    树林插件
-addons/sky_weather/    天空与天气插件。四者互不依赖，用哪个就拷哪个文件夹，放在一起会自动配合
+addons/fire_heat/      火与温度插件
+addons/sky_weather/    天空与天气插件。五者互不依赖，用哪个就拷哪个文件夹，放在一起会自动配合
 demo/                  演示场景。插件不依赖它，可以删
 ```
 
 **怎么用到其它项目、参数说明、性能建议**：
-[草地插件](addons/meadow_grass/README.md) · [河流插件](addons/river_water/README.md) · [树林插件](addons/tree_forest/README.md) · [天空与天气插件](addons/sky_weather/README.md)
+[草地插件](addons/meadow_grass/README.md) · [河流插件](addons/river_water/README.md) · [树林插件](addons/tree_forest/README.md) · [天空与天气插件](addons/sky_weather/README.md) · [火与温度插件](addons/fire_heat/README.md)
 
 ## 实测性能
 

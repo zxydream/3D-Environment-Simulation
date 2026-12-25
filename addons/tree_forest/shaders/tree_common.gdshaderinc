@@ -34,6 +34,11 @@ uniform vec4 lod_distance = vec4(16.0, 36.0, 62.0, 70.0);   // 0→1、1→2、�
 uniform vec2 lod_keep = vec2(0.5, 0.24);
 uniform vec2 shadow_fade = vec2(24.0, 30.0);                // 真实阴影在这段距离内淡出，之后用解析遮蔽
 
+group_uniforms fire;          // 由 HeatField3D 写入，见 TreeField3D._on_heat
+uniform sampler2D heat_map : filter_nearest, repeat_disable, hint_default_black;     // B = 树根所在的这一格什么时候点着
+uniform vec4 heat_window = vec4(0.0);
+uniform float heat_now = 0.0;
+
 #define WIND_TILE 90.0       // 风浪贴图一格几米
 
 float sat(float x) {
@@ -70,6 +75,21 @@ vec3 limb_sway(float phase, float amount, vec2 bend, float time) {
 	float a = time * (1.7 + 0.9 * phase) + phase * 41.0;
 	return vec3(wind_direction.x, 0.0, wind_direction.y) * (sin(a) * amount * push * 0.42)
 			+ vec3(0.0, 1.0, 0.0) * (sin(a * 1.31 + 1.0) * amount * push * 0.30);
+}
+
+// 这棵树烧了几秒。没着火时是很大的负数
+float burn_age(vec3 origin) {
+	vec2 uv = (origin.xz - heat_window.xy) * heat_window.zw;
+	if (heat_window.z <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThanEqual(uv, vec2(1.0)))) {
+		return -1000.0;
+	}
+	ivec2 size = textureSize(heat_map, 0);
+	return heat_now - texelFetch(heat_map, min(ivec2(uv * vec2(size)), size - 1), 0).b;
+}
+
+// 焦黑里的暗红余烬，慢慢冷下去
+vec3 ember_glow(float t, float grain) {
+	return vec3(2.0, 0.40, 0.04) * (smoothstep(0.0, 1.5, t) * (1.0 - smoothstep(6.0, 20.0, t)) * smoothstep(0.55, 0.80, grain));
 }
 
 vec3 bark_color(float tone) {

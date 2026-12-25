@@ -9,6 +9,8 @@ uniform float rain = 0.0;
 uniform float snow_cover = 0.0;
 uniform sampler2D ground_map : filter_linear, repeat_enable, hint_default_black;   // 镜头周围的屋顶高度、水面高度，与雨丝共用
 uniform vec4 ground_window = vec4(0.0);
+uniform sampler2D heat_map : filter_linear, repeat_disable, hint_default_black;    // G = 被火烤化了多少
+uniform vec4 heat_window = vec4(0.0);
 instance uniform vec4 snow_cap = vec4(0.0, 1.0, 0.0, 2.0);      // 会动的物体由脚本更新：xyz 积雪朝着的方向，w 还剩多少。不动的物体 w = 2
 
 varying vec3 v_world;
@@ -60,7 +62,12 @@ void fragment() {
 	float grain = texture(noise_map, at * 0.55).g;
 	float patches = grain * 0.6 + texture(noise_map, at * 0.13).b * 0.4;
 	// 雪先落满朝上的面，斜面上只挂住一部分，竖直的面留不住
-	float snow = snow_cover > 0.0 ? smoothstep(0.0, 0.16, snow_cover * 1.35 - (1.0 - patches) * 0.95 * (1.0 - snow_cover * 0.5)) * smoothstep(0.36, 0.62, dot(n, snow_cap.xyz) + (grain - 0.5) * 0.45) * smoothstep(0.0, 0.25, snow_cap.w - (1.0 - patches) * 0.75) : 0.0;
+	float left = snow_cover;
+	vec2 huv = (v_world.xz - heat_window.xy) * heat_window.zw;
+	if (heat_window.z > 0.0 && all(greaterThan(huv, vec2(0.0))) && all(lessThan(huv, vec2(1.0)))) {
+		left *= 1.0 - textureLod(heat_map, huv, 0.0).g;
+	}
+	float snow = left > 0.0 ? smoothstep(0.0, 0.16, left * 1.35 - (1.0 - patches) * 0.95 * (1.0 - left * 0.5)) * smoothstep(0.36, 0.62, dot(n, snow_cap.xyz) + (grain - 0.5) * 0.45) * smoothstep(0.0, 0.25, snow_cap.w - (1.0 - patches) * 0.75) : 0.0;
 	float outside = in_the_open(v_world, CAMERA_POSITION_WORLD);
 	snow *= outside;
 	float film = wetness * (1.0 - snow) * outside;

@@ -139,6 +139,8 @@ var _zoom := 1.0
 var _sun_range := 45.0
 var _travel := 0.0
 var _weather := {}
+var _heat := {}                        # 热力图，见 HeatField3D
+var _heat_time := 0.0
 var _auto_scale := 1.0
 var _auto := Vector3.ZERO              # 累计：时间，GPU 毫秒，帧数
 var _shot_wait := -1.0
@@ -180,6 +182,30 @@ func find_tree(world_position: Vector3, reach := 3.0) -> int:
 					best_d = d
 					best = i
 	return best
+
+
+## 某点周围 reach 米内的所有树。
+func get_trees_near(world_position: Vector3, reach: float) -> PackedInt32Array:
+	var p := to_local(world_position)
+	var out := PackedInt32Array()
+	var a := _cell_of(p - Vector3(reach, 0.0, reach))
+	var b := _cell_of(p + Vector3(reach, 0.0, reach))
+	for y in range(a.y, b.y + 1):
+		for x in range(a.x, b.x + 1):
+			for i: int in _cells.get(Vector2i(x, y), []):
+				if _scale[i] > 0.0 and Vector2(_pos[i].x - p.x, _pos[i].z - p.z).length_squared() < reach * reach:
+					out.append(i)
+	return out
+
+
+## 第 i 棵树的大小。HeatField3D 用它摆火焰，也可以用来放鸟巢、掉落物。
+func get_tree_shape(i: int) -> Dictionary:
+	if i < 0 or i >= _pos.size() or _scale[i] <= 0.0:
+		return {}
+	var s := _species_of(i)
+	var k := _scale[i]
+	return {position = global_transform * _pos[i], height = s.height * k, crown_radius = s.crown_radius * k, crown_start = s.crown_start,
+			trunk_radius = s.trunk_radius * k, evergreen = s.evergreen}
 
 
 ## 移除一棵树（砍伐、道路施工）。重新生成后会恢复。
@@ -240,6 +266,7 @@ func _notification(what: int) -> void:
 			add_to_group(&"tree_field")
 			add_to_group(&"grass_blocker")
 			add_to_group(&"weather_listener")
+			add_to_group(&"heat_listener")
 			_placed_at = Time.get_ticks_usec()
 			if adaptive and not Engine.is_editor_hint():
 				RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
@@ -680,6 +707,7 @@ func _build_shades() -> void:
 	for key: Vector2i in groups:
 		var v := PackedVector3Array()
 		var uv := PackedVector2Array()
+		var root := PackedVector2Array()
 		var idx := PackedInt32Array()
 		for i: int in groups[key]:
 			var r := _species_of(i).crown_radius * _scale[i] * 1.15
@@ -690,11 +718,13 @@ func _build_shades() -> void:
 			for q: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
 				v.append(_pos[i] + side * q.x - front * q.y + n * (0.12 + r * 0.05))
 				uv.append(q)
+				root.append(Vector2(_pos[i].x, _pos[i].z))
 			idx.append_array([base, base + 1, base + 2, base, base + 2, base + 3])
 		var a := []
 		a.resize(Mesh.ARRAY_MAX)
 		a[Mesh.ARRAY_VERTEX] = v
 		a[Mesh.ARRAY_TEX_UV] = uv
+		a[Mesh.ARRAY_TEX_UV2] = root
 		a[Mesh.ARRAY_INDEX] = idx
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
@@ -937,6 +967,34 @@ func _push_all() -> void:
 			kind.card.set_shader_parameter(&"shot_normal", kind.shots[1])
 	_shade_material.set_shader_parameter(&"leaf_amount", leaf_amount)
 	_push_weather()
+	_push_heat()
+
+
+func _heat_materials() -> Array[ShaderMaterial]:
+	var out: Array[ShaderMaterial] = [_shade_material]
+	for kind in _kinds:
+		out.append_array([kind.bark, kind.leaves, kind.card])
+	return out
+
+
+## 由 HeatField3D 调用：拿到热力图，着火的树在着色器里自己变焦、掉光叶子。空字典表示它离开了场景。
+func _on_heat(heat: Dictionary) -> void:
+	_heat = heat
+	_heat_time = heat.get("now", 0.0)
+	_push_heat()
+
+
+func _on_heat_time(now: float) -> void:
+	_heat_time = now
+	for m in _heat_materials():
+		m.set_shader_parameter(&"heat_now", now)
+
+
+func _push_heat() -> void:
+	for m in _heat_materials():
+		m.set_shader_parameter(&"heat_map", _heat.get("map"))
+		m.set_shader_parameter(&"heat_window", _heat.get("window", Vector4.ZERO))
+		m.set_shader_parameter(&"heat_now", _heat_time)
 
 
 func _follows_weather() -> bool:

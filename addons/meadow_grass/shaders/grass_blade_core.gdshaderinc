@@ -110,6 +110,7 @@ varying vec4 v_b;      // 单株色调 rgb，枯黄程度
 varying vec4 v_c;      // 叶宽方向（视图空间），类型标记
 varying float v_shade; // 远处代替投影的解析遮挡
 varying float v_snow;  // 草叶上的积雪
+varying vec2 v_fire;   // 烧焦的程度，火光
 
 // 随距离保留的草叶比例（不含用户设置的密度）
 float density_at(float d) {
@@ -126,6 +127,7 @@ void vertex() {
 	v_c = vec4(0.0);
 	v_shade = 1.0;
 	v_snow = 0.0;
+	v_fire = vec2(0.0);
 #ifdef STYLIZED
 	v_s = vec4(0.0);
 #endif
@@ -173,6 +175,14 @@ void vertex() {
 		grow *= step(r2.x, chance * cluster) * step(0.004, density_scale);
 	}
 	grow *= mask;
+	vec2 heat = vec2(-1000.0, 0.0);
+	if (heat_window.z > 0.0) {
+		// 着火后先变黑，再从尖到根烧短，最后什么也不剩。每根草快慢不同
+		vec4 w = textureLod(noise_map, root.xz * 0.31, 0.0);
+		heat = heat_at(root.xz, w.ga - 0.5);
+		heat.x -= r2.y * 0.9;
+		grow *= 1.0 - smoothstep(0.5, 2.8, heat.x);
+	}
 	float shadow_near = 1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist);
 	if (IN_SHADOW_PASS) {
 		grow *= shadow_near;    // 投影代理逐渐缩短，阴影边界不会突然消失
@@ -189,7 +199,7 @@ void vertex() {
 			h = blade_height * (0.22 + 0.22 * r1.x) * grow;
 		}
 		// 积雪从零星几处开始，逐渐连成一片；草被压低
-		float snowy = sat(snow_cover * 1.7 - (1.0 - patch_mix) * 0.7);
+		float snowy = sat(snow_cover * (1.0 - heat.y) * 1.7 - (1.0 - patch_mix) * 0.7);
 		h *= 1.0 - 0.34 * snowy * (0.5 + 0.5 * r1.y);
 		float h_rel = h / max(blade_height, 1e-3);
 
@@ -366,6 +376,8 @@ void vertex() {
 		float canopy = blade_height * mix(1.0, 0.68 + 0.62 * patch_mix, patch_strength) * (1.0 - 0.8 * press);
 		float depth = sat(1.0 - dot(world - root, field_up) / max(canopy, 0.01));
 
+		v_fire.x = smoothstep(-0.7 + 0.5 * (1.0 - t), 0.5 + 0.7 * (1.0 - t), heat.x);
+		v_fire.y = smoothstep(-0.2, 0.5, heat.x) * (1.0 - smoothstep(1.2, 2.8, heat.x)) * smoothstep(0.25, 1.0, t) * (0.4 + 0.6 * r1.x);
 		v_shade = mix(self_shadow, 1.0, shadow_near);
 		v_snow = snowy * smoothstep(0.10, 0.62, t + (r2.x - 0.5) * 0.5 + snowy * 0.12) * (1.0 - press * 0.8);
 		// 远处只看得到草冠，不再呈现草根的暗色，避免形成一条深色带
@@ -407,6 +419,7 @@ void fragment() {
 		c = mix(c, to_linear(sheen_color, OUTPUT_IS_SRGB), sat(v_s.y * sheen));
 	}
 	c *= brightness * mix(1.0, 0.78, wetness);
+	c = mix(c, vec3(0.022, 0.016, 0.011), sat(v_fire.x));
 	float snow = sat(v_snow);
 	ALBEDO = from_linear(mix(c, vec3(0.82, 0.88, 0.97), snow), OUTPUT_IS_SRGB);
 	ROUGHNESS = 1.0;
@@ -416,6 +429,9 @@ void fragment() {
 		float body = v_c.w > 0.5 ? step(0.99, t) : t * t * t;
 		vec3 e = to_linear(glow_color, OUTPUT_IS_SRGB) * (glow * body * (0.25 + v_s.w) + glow_touch * v_s.z * sqrt(v_s.z) * (0.12 + 0.88 * t));
 		EMISSION = from_linear(e, OUTPUT_IS_SRGB);
+	}
+	if (v_fire.y > 0.0) {
+		EMISSION += from_linear(vec3(1.9, 0.50, 0.06) * v_fire.y, OUTPUT_IS_SRGB);
 	}
 }
 
@@ -467,10 +483,14 @@ void fragment() {
 	// 湿草颜色更深、更亮滑；雪盖住叶面后不再透光
 	float snow = sat(v_snow);
 	c *= brightness * mix(vec3(1.0), vec3(0.70, 0.76, 0.66), wetness);
+	c = mix(c, vec3(0.022, 0.016, 0.011), sat(v_fire.x));
 	ALBEDO = from_linear(mix(c, vec3(0.80, 0.85, 0.93), snow), OUTPUT_IS_SRGB);
 	ROUGHNESS = mix(mix(mix(roughness, 0.26, wetness), 0.85, sat(depth + v_b.w * 0.5)), 0.9, snow);
 	SPECULAR = mix(specular, 0.55, wetness * (1.0 - snow));
-	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * translucency * (1.0 - 0.55 * sat(v_b.w)) * mix(1.0, 0.4, depth) * (1.0 - snow);
+	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * translucency * (1.0 - 0.55 * sat(v_b.w)) * mix(1.0, 0.4, depth) * (1.0 - snow) * (1.0 - sat(v_fire.x));
+	if (v_fire.y > 0.0) {
+		EMISSION = from_linear(vec3(1.9, 0.50, 0.06) * v_fire.y, OUTPUT_IS_SRGB);
+	}
 	AO = mix(1.0, 0.22, depth * sqrt(depth) * canopy_ao);
 	AO_LIGHT_AFFECT = 0.0;
 }

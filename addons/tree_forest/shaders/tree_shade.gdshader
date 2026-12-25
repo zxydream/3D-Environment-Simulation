@@ -7,12 +7,23 @@ uniform float strength = 0.5;
 uniform float leaf_amount = 1.0;
 uniform float far = 300.0;
 
+uniform sampler2D heat_map : filter_nearest, repeat_disable, hint_default_black;
+uniform vec4 heat_window = vec4(0.0);
+uniform float heat_now = 0.0;
+
 varying float v_dark;
 
 void vertex() {
 	vec3 world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	float dist = distance(world, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
 	v_dark = strength * smoothstep(shadow_fade.x, shadow_fade.y, dist) * (1.0 - smoothstep(far * 0.7, far, dist)) * mix(0.3, 1.0, leaf_amount);
+	if (heat_window.z > 0.0) {
+		// 叶子烧光的树，影子也淡了。UV2 是树根的位置
+		vec2 uv = ((MODEL_MATRIX * vec4(UV2.x, 0.0, UV2.y, 1.0)).xz - heat_window.xy) * heat_window.zw;
+		if (all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0)))) {
+			v_dark *= mix(1.0, 0.3, smoothstep(4.0, 12.0, heat_now - texelFetch(heat_map, ivec2(uv * vec2(textureSize(heat_map, 0))), 0).b));
+		}
+	}
 	if (v_dark <= 0.0) {
 		VERTEX = vec3(0.0, 0.0, 8.0);
 	} else {

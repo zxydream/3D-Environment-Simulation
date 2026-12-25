@@ -69,6 +69,10 @@ grass._on_weather({rain = 0.5, wetness = 1.0, puddles = 0.6})
 grass._on_weather({snow_cover = 0.8})
 ```
 
+## 和火一起用
+
+场景里有 Fire Heat 插件的 HeatField3D 时，草能被点燃，烧完露出焦土；篝火周围的雪会化开。焦土画在 `grass_ground.gdshader` 里，请把用它的地面材质填到 `Ground Material`。
+
 ## 常用代码
 
 ```gdscript
