@@ -130,20 +130,24 @@ void fragment() {
 		fallen = 1.0;
 	} else if (left < 1.0) {
 		// 树冠前后有好几层叶子，落掉一半时，看上去大部分还遮着
-		float clump = textureLod(noise_map, v_q01.xy * 2.1 + v_rnd.yz, 0.0).b;
+		float clump = textureLod(noise_map, v_q01.xy * 2.1 + v_rnd.yz, clamp(9.0 - v_which.w, 0.0, 3.0)).b;
 		fallen = max(fallen, leafy * smoothstep(-0.05, 0.05, clump - sqrt(left) * 1.1 + 0.05));
 	}
-	if (has_bare && (left < 1.0 || v_burn.x > 0.0)) {
-		// 细枝在远处不到一个像素宽：画成一小撮一小撮的，盖住的面积比覆盖率略小，树冠边缘疏、枝干实，不会糊成一团。
-		// 一撮约两三个像素：再细就会闪，再粗就成了墨点。大小按 2 的倍数跳，走近时不会一直滑动
-		vec2 speck = textureLod(noise_map, v_q01.xy * exp2(clamp(floor(v_which.w - 6.0 + v_rnd.g), 0.0, 3.0)) + v_rnd.xz, 0.0).rg;
-		float tuft = speck.g - 0.5;
-		// 三张照片不混合，每一撮按比重挑一张：细枝本来就碎，看不出差别，采样少一半多
-		vec4 pick = speck.r < v_weights.x ? vec4(at0, inside(v_q01.xy)) : (speck.r < v_weights.x + v_weights.y ? vec4(at1, inside(v_q01.zw)) : vec4(at2, inside(v_q2)));
+	if (has_bare && fallen > 0.0) {
+		// 三张照片不混合，每一小格按比重挑一张：细枝本来就碎，看不出差别，采样少一半多
+		vec2 grid = floor(v_q01.xy * exp2(floor(v_which.w) - 1.0) + v_rnd.xy * 64.0);
+		float luck = fract(52.9829189 * fract(dot(grid, vec2(0.06711056, 0.00583715))));
+		vec4 pick = luck < v_weights.x ? vec4(at0, inside(v_q01.xy)) : (luck < v_weights.x + v_weights.y ? vec4(at1, inside(v_q01.zw)) : vec4(at2, inside(v_q2)));
 		vec2 b = textureLod(shot_bare, pick.xyz, log2(float(textureSize(shot_bare, 0).x) / FRAMES) - v_which.w).rg * pick.w;
-		float gone = smoothstep(0.5, 3.5, burn);      // 着火以后细枝先烧光，只剩粗的枝干
-		float thick = sat((b.g * sqrt(b.g) - 0.5 + tuft * min((1.0 - b.g) * 4.0, 1.0) * (1.0 - gone) - 0.3 * gone) * 3.0 + 0.5);      // 边缘收紧，各种渲染器的粗细才一致
-		b *= thick / max(b.g, 1e-3);
+		if (b.g > 0.04) {
+			// 细枝在远处不到一个像素宽：画成一小撮一小撮的，盖住的面积比覆盖率略小，树冠边缘疏、枝干实，不会糊成一团。
+			// 一撮约三四个像素：再细就会闪，再粗就成了墨点。大小按 2 的倍数跳，走近时不会一直滑动
+			float tufts = clamp(floor(v_which.w - 6.0 + v_rnd.g), -3.0, 3.0);
+			float tuft = textureLod(noise_map, v_q01.xy * exp2(tufts) + v_rnd.xz, max(8.5 + tufts - v_which.w, 0.0)).g - 0.5;
+			float gone = smoothstep(0.5, 3.5, burn);      // 着火以后细枝先烧光，只剩粗的枝干
+			float thick = sat((b.g * sqrt(b.g) - 0.5 + tuft * min((1.0 - b.g) * 4.0, 1.0) * (1.0 - gone) - 0.3 * gone) * 3.0 + 0.5);      // 边缘收紧，各种渲染器的粗细才一致
+			b *= thick / b.g;
+		}
 		s = mix(s, vec4(b.r, 0.0, b.g * 0.85, b.g), fallen);
 	} else {
 		s *= 1.0 - fallen;

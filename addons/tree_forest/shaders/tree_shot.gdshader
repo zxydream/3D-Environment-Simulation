@@ -19,8 +19,8 @@ vec3 to_linear(vec3 c) {
 
 void vertex() {
 	v_n = NORMAL;
-	if (is_leaf && mode == 2 && (solid || CUSTOM0.w > 0.36)) {
-		VERTEX = CUSTOM0.xyz;      // 与 tree_leaves_core 相同：光枝只用一半的叶簇，换成细枝
+	if (is_leaf && mode == 2 && (solid || CUSTOM0.w > 0.40)) {
+		VERTEX = CUSTOM0.xyz;      // 与 tree_leaves_core 相同：光枝只用四成的叶簇，换成细枝
 	}
 }
 

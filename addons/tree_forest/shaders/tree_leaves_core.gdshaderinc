@@ -31,7 +31,11 @@ void vertex() {
 	}
 	float grow = order > 0.0 ? sat((k * 1.12 - order) / (0.12 * k + 1e-4)) : 1.0;
 	grow *= inversesqrt(clamp(k, 0.05, 1.0));
-	grow *= mix(step(order, 0.36 * k), 1.0, smoothstep(0.0, 0.3, own));      // 细枝用不着那么多簇，冬天只画三分之一
+	if (own < 0.3) {
+		// 细枝用不着那么多簇，冬天只画四成。远一些时减得比叶子慢，否则一棵树只剩十来簇，东一块西一块
+		float keep = 0.40 * sqrt(k);
+		grow = mix(sat((keep * 1.12 - order) / (0.12 * keep)) * pow(k, -0.25), grow, smoothstep(0.0, 0.3, own));
+	}
 #ifdef LOOK_LOW_POLY
 	grow = own;
 #endif
@@ -131,6 +135,10 @@ void fragment() {
 #if !defined(LOOK_TOON) && !defined(LOOK_LOW_POLY)
 	n = normalize(n + v_side * ((tex.g - 0.5) * 1.1 * mix(0.35, 1.0, v_misc.z)));
 #endif
+	if (leaf_amount < 1.0) {
+		// 一根根圆枝条受光很平均，不能像树冠那样一侧亮一侧黑。和远景面片用同样的法线
+		n = normalize(mix(normalize(vec3(0.0, 0.0, 0.6) + VIEW_MATRIX[1].xyz * 0.7), n, leafy));
+	}
 	NORMAL = n;
 	vec3 n_world = (INV_VIEW_MATRIX * vec4(n, 0.0)).xyz;
 	float occ = mix(0.80, tex.b, mix(0.45, 1.0, v_misc.z));
