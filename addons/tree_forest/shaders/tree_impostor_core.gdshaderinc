@@ -15,7 +15,7 @@ uniform float radius = 5.0;           // 包住整棵树的球
 uniform vec3 shadow_tint : source_color = vec3(0.42, 0.50, 0.66);
 
 varying vec4 v_light;                 // 只在 fragment 里写
-varying flat vec3 v_state;            // 真实阴影的比重，剩多少叶子，开了多少花
+varying flat vec4 v_state;            // 真实阴影的比重，剩多少叶子，开了多少花，细枝的疏密纹理重复几次
 varying flat vec4 v_rnd;
 varying flat vec3 v_weights;
 varying flat vec3 v_which;            // 树的变体，出现程度，随机色调
@@ -94,7 +94,10 @@ void vertex() {
 		v_which = vec3(INSTANCE_CUSTOM.x, shown, INSTANCE_CUSTOM.y);
 		v_turn = vec4(turn[0].x, turn[0].z, turn[2].x, turn[2].z);
 		float bloomed = tree_bloom(v_rnd);
-		v_state = vec3(1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist), tree_foliage(v_rnd, bloomed), bloomed);
+		// 细枝一撮撮的大小跟着屏幕走，约两三个像素：再细就会闪，再粗就成了墨点。按 2 的倍数跳，走近时不会一直滑动
+		float tall = radius * grown * PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y / (ortho ? 1.0 : dist);
+		float tufts = exp2(clamp(floor(log2(max(tall, 1.0) / 64.0) + v_rnd.g), 0.0, 3.0));
+		v_state = vec4(1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist), tree_foliage(v_rnd, bloomed), bloomed, tufts);
 	}
 }
 
@@ -120,20 +123,22 @@ void fragment() {
 		burn = v_burn.x - v_burn.y * 5.0 - grain * 3.0;
 		fallen = step(3.5, burn) * step(0.5, leafy);
 	}
-	if (v_state.y < 1.0) {
+	if (v_state.y <= 0.0) {
+		fallen = 1.0;
+	} else if (v_state.y < 1.0) {
 		// 树冠前后有好几层叶子，落掉一半时，看上去大部分还遮着
 		float clump = textureLod(noise_map, v_q01.xy * 2.1 + v_rnd.yz, 0.0).b;
-		fallen = v_state.y > 0.0 ? max(fallen, leafy * smoothstep(-0.05, 0.05, clump - sqrt(v_state.y) * 1.1 + 0.05)) : 1.0;
+		fallen = max(fallen, leafy * smoothstep(-0.05, 0.05, clump - sqrt(v_state.y) * 1.1 + 0.05));
 	}
 	if (has_bare && (v_state.y < 1.0 || v_burn.x > 0.0)) {
 		vec2 b = texture(shot_bare, at0).rg * w.x + texture(shot_bare, at1).rg * w.y;
 		if (v_weights.z > 0.0) {
 			b += texture(shot_bare, at2).rg * w.z;
 		}
-		// 细枝在远处不到一个像素宽：按疏密画成一小撮一小撮的，既不会整片消失，也不会糊成一团
-		float tuft = textureLod(noise_map, v_q01.xy * 5.3 + v_rnd.xz, 0.0).g - 0.5;
+		// 细枝在远处不到一个像素宽：画成一小撮一小撮的，盖住的面积等于覆盖率的平方，树冠边缘疏、枝干实，不会糊成一团
+		float tuft = textureLod(noise_map, v_q01.xy * v_state.w + v_rnd.xz, 0.0).g - 0.5;
 		float gone = smoothstep(0.5, 3.5, burn);      // 着火以后细枝先烧光，只剩粗的枝干
-		float thick = sat((b.g * (1.35 + tuft * 1.6 * (1.0 - gone)) - 0.75 * gone - 0.46) * 3.0 + 0.46);      // 边缘收紧，各种渲染器的粗细才一致
+		float thick = sat((b.g * b.g - 0.5 + tuft * min((1.0 - b.g) * 4.0, 1.0) * (1.0 - gone) - 0.3 * gone) * 3.0 + 0.5);      // 边缘收紧，各种渲染器的粗细才一致
 		b *= thick / max(b.g, 1e-3);
 		s = mix(s, vec4(b.r, 0.0, b.g * 0.85, b.g), fallen);
 	} else {
