@@ -108,7 +108,7 @@ class Kind:
 	var reach := 1.0
 	var top := 1.0
 	var radius := 1.0                  # 以 height/2 为球心，包住整棵树
-	var shots: Array[Texture2DArray] = []
+	var shots: Array[Resource] = []    # [深浅遮蔽, 法线, 按轮廓裁好的面片]
 
 
 var _kinds: Array[Kind] = []
@@ -122,11 +122,10 @@ var _cells := {}                       # Vector2i -> PackedInt32Array，近处�
 var _roots := {}                       # 树根占的格子，草地用来避让
 var _active := {}                      # Vector2i -> Array[RID]
 var _pool := {}                        # [种类, 变体, 级别] -> Array[RID]
-var _blocks: Array[Dictionary] = []    # 远景 {rid, multimesh, center, radius}
+var _blocks: Array[Dictionary] = []    # 远景 {rid, multimesh, kind, radius}
 var _shades: Array[RID] = []
 var _shade_meshes: Array[ArrayMesh] = []
 var _shade_material := ShaderMaterial.new()
-var _quad: ArrayMesh
 var _bodies: Array[StaticBody3D] = []
 var _placed := false
 var _placed_at := 0
@@ -636,9 +635,12 @@ func _take_shots() -> void:
 		}, TIERS[quality].frame, kind.radius, s.height * 0.5)
 		if shots.is_empty() or not is_inside_tree():
 			return
-		kind.shots = shots
 		kind.card.set_shader_parameter(&"shot_map", shots[0])
 		kind.card.set_shader_parameter(&"shot_normal", shots[1])
+		for b in _blocks:
+			if b.kind == kind:
+				RenderingServer.multimesh_set_mesh(b.multimesh, shots[2].get_rid())
+		kind.shots = shots
 
 
 ## 远景面片：一块树林里同一种树合成一次绘制。
@@ -649,13 +651,6 @@ func _build_blocks() -> void:
 	_blocks.clear()
 	if _kinds.is_empty():
 		return
-	if _quad == null:
-		var a := []
-		a.resize(Mesh.ARRAY_MAX)
-		a[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3(-0.5, -0.5, 0), Vector3(-0.5, 0.5, 0), Vector3(0.5, 0.5, 0), Vector3(0.5, -0.5, 0)])
-		a[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2, 0, 2, 3])
-		_quad = ArrayMesh.new()
-		_quad.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
 	var groups := {}
 	for i in _pos.size():
 		if _scale[i] > 0.0:
@@ -676,7 +671,7 @@ func _build_blocks() -> void:
 					float(_variant[i] % kind.lods.size()), 0.0, 0.0, 0.0])
 			box = box.expand(xf.origin).expand(xf.origin + Vector3.UP * kind.top * _scale[i])
 		var mm := RenderingServer.multimesh_create()
-		RenderingServer.multimesh_set_mesh(mm, _quad.get_rid())
+		RenderingServer.multimesh_set_mesh(mm, kind.shots[2].get_rid())
 		RenderingServer.multimesh_allocate_data(mm, ids.size(), RenderingServer.MULTIMESH_TRANSFORM_3D, false, true)
 		RenderingServer.multimesh_set_buffer(mm, data)
 		var rid := RenderingServer.instance_create2(mm, scenario)
@@ -685,7 +680,7 @@ func _build_blocks() -> void:
 		RenderingServer.instance_set_transform(rid, global_transform)
 		RenderingServer.instance_geometry_set_material_override(rid, kind.card.get_rid())
 		RenderingServer.instance_geometry_set_cast_shadows_setting(rid, RenderingServer.SHADOW_CASTING_SETTING_OFF)
-		_blocks.append({rid = rid, multimesh = mm, radius = box.size.length() * 0.5})
+		_blocks.append({rid = rid, multimesh = mm, kind = kind, radius = box.size.length() * 0.5})
 	_update_far()
 
 

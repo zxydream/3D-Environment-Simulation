@@ -29,6 +29,11 @@ enum Bed {
 enum Style { CUSTOM, CLEAR_STREAM, DEEP_GREEN, MUDDY, TOON, LOW_POLY, GLOW }
 
 const STYLE_FILES: Array[StringName] = [&"", &"clear_stream", &"deep_green", &"muddy", &"toon", &"low_poly", &"glow"]
+const STYLE_PRESETS: Array[RiverLook] = [      # 顺序与 Style 一致。随脚本一起载入，切换风格时不用读文件
+	null,
+	preload("presets/clear_stream.tres"), preload("presets/deep_green.tres"), preload("presets/muddy.tres"),
+	preload("presets/toon.tres"), preload("presets/low_poly.tres"), preload("presets/glow.tres"),
+]
 const STYLE_NAMES: PackedStringArray = ["自定义", "清澈溪流", "幽深碧水", "浑黄河水", "旷野卡通", "低多边形", "夜光幻境"]
 
 const SHADERS := {
@@ -834,9 +839,7 @@ func _get_look() -> RiverLook:
 
 
 func _load_style(v: Style) -> RiverLook:
-	# 从插件自带的贴图反推目录：插件换了位置、或者脚本被继承，都能找到预设
-	var dir := RIPPLES.resource_path.get_base_dir().get_base_dir()
-	return (load("%s/presets/%s.tres" % [dir, STYLE_FILES[v]]) as RiverLook).duplicate()
+	return STYLE_PRESETS[v].duplicate()
 
 
 func _shader_key() -> StringName:

@@ -98,10 +98,12 @@ sky.thundered.connect(func(distance: float) -> void:
 | Temperature Offset | 气温整体加减几度 |
 | Precipitation | 雨丝和雪花的数量 |
 | Collide / Collide Layers | 雨雪是否被碰撞体挡住，检测哪些层 |
+| Prepare Effects | 进入场景后分几帧准备好雨、雪、闪电，第一次下雨不会卡一下。用不到雨雪时可以关掉 |
 | Quality | 画质，见下 |
 | Style | 写实，或卡通：轮廓干脆的云、更鲜艳的天，配卡通和低多边形的草地河流 |
 | Sun Energy / Night Brightness | 白天、夜晚的亮度 |
 | Shadow Distance | 太阳阴影画到多远。默认 45 米，越近越清晰、越省 |
+| Shadow Map Size | 太阳阴影贴图的大小。自动时低、中画质 2048，高画质 4096。运行时会盖过项目设置里的大小，离开场景时还原 |
 | Preview In Editor | 编辑器里让云飘动。关掉更省电 |
 
 ## 性能

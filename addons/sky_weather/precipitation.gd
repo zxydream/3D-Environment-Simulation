@@ -68,6 +68,19 @@ func _show(id: StringName, shader: Shader, amount: float) -> ShaderMaterial:
 	return node.material_override
 
 
+## 提前建好第 part 样东西，并在画面上不可见地画一帧，让显卡把着色器编译好。
+func prepare(part: int) -> void:
+	if part == 3:
+		if _sheet == null:
+			_sheet = _make_sheet()
+			(_sheet.material_override as ShaderMaterial).set_shader_parameter(&"opacity", 0.0)
+		return
+	var id: StringName = [&"rain", &"splash", &"snow"][part]
+	if not _parts.has(id):
+		# 只画一个，下一帧 advance() 会把它藏起来
+		_make(id, [RAIN, SPLASH, SNOW][part]).multimesh.visible_instance_count = 1
+
+
 ## 每帧推进。amount 是用户定的数量倍率，share 是这一档画质画其中的几成，collide = false 时不检测地面。
 func advance(delta: float, rain: float, snow: float, wind: Vector3, amount: float, share: float, collide: bool, flash: Vector3, layers: int) -> void:
 	_clock = fposmod(_clock + delta, 1000.0)

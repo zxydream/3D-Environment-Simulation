@@ -30,6 +30,12 @@ enum Style { CUSTOM, MEADOW, LAWN, AUTUMN, FLOWERS, TOON_FIELD, ANIME, LOW_POLY,
 
 ## 与 Style 一一对应：预设文件名、显示名称
 const STYLE_FILES: Array[StringName] = [&"", &"meadow", &"lawn", &"autumn", &"flowers", &"toon_field", &"anime", &"low_poly", &"glow"]
+const STYLE_PRESETS: Array[GrassProfile] = [      # 顺序与 Style 一致。随脚本一起载入，切换风格时不用读文件
+	null,
+	preload("presets/meadow.tres"), preload("presets/lawn.tres"), preload("presets/autumn.tres"),
+	preload("presets/flowers.tres"), preload("presets/toon_field.tres"), preload("presets/anime.tres"),
+	preload("presets/low_poly.tres"), preload("presets/glow.tres"),
+]
 const STYLE_NAMES: PackedStringArray = ["自定义", "写实 · 野草地", "写实 · 修剪草坪", "写实 · 秋日枯草", "写实 · 雏菊花海", "旷野卡通", "动漫手绘", "低多边形", "夜光幻境"]
 
 const MAX_DENSITY := 3.0
@@ -333,9 +339,7 @@ func _get_profile() -> GrassProfile:
 
 ## 每次都复制一份，修改参数时不会影响自带的预设文件和其它草地。
 func _load_style(v: Style) -> GrassProfile:
-	# 从插件自带的贴图反推目录：插件换了位置、或者脚本被继承，都能找到预设
-	var dir := NOISE.resource_path.get_base_dir().get_base_dir()
-	return (load("%s/presets/%s.tres" % [dir, STYLE_FILES[v]]) as GrassProfile).duplicate()
+	return STYLE_PRESETS[v].duplicate()
 
 
 func _get_wind() -> GrassWind:
@@ -877,10 +881,15 @@ func _upload_terrain(grows: PackedByteArray) -> void:
 	_grows = grows
 	var lo := INF
 	var hi := -INF
+	var drop := tan(deg_to_rad(minf(max_slope, 89.9))) * maxf(size.x / (_hm.x - 1), size.y / (_hm.y - 1)) + 0.05
 	for i in _heights.size():
 		if grows[i]:
 			lo = minf(lo, _heights[i])
 			hi = maxf(hi, _heights[i])
+			# 边界上的草按相邻两点插值，隔壁不长草的斜坡也要保留真实高度，否则岸边的草会浮起来
+			for j: int in [i - 1, i + 1, i - _hm.x, i + _hm.x]:
+				if j >= 0 and j < _heights.size() and _heights[j] < lo and _heights[j] > _heights[i] - drop:
+					lo = _heights[j]
 	_no_ground = lo > hi
 	update_configuration_warnings()
 	update_gizmos()
@@ -891,6 +900,7 @@ func _upload_terrain(grows: PackedByteArray) -> void:
 	if _roofed.size() != _heights.size() or ground_mode != GroundMode.COLLISION:
 		_roofed.resize(_heights.size())
 		_roofed.fill(0)
+	var crowd := _crowd(grows)
 	var data := PackedFloat32Array()
 	data.resize(_heights.size() * 4)
 	for i in _heights.size():
@@ -899,6 +909,7 @@ func _upload_terrain(grows: PackedByteArray) -> void:
 		data[i * 4] = (_heights[i] - lo) / span
 		data[i * 4 + 1] = grows[i]
 		data[i * 4 + 2] = 1.0 - _roofed[i]
+		data[i * 4 + 3] = crowd[i] / 255.0
 	var image := Image.create_from_data(_hm.x, _hm.y, false, Image.FORMAT_RGBAF, data.to_byte_array())
 	image.convert(Image.FORMAT_RGBAH)
 	_terrain_tex = ImageTexture.create_from_image(image)
@@ -906,6 +917,18 @@ func _upload_terrain(grows: PackedByteArray) -> void:
 	_material.set_shader_parameter(&"terrain_map", _terrain_tex)
 	_material.set_shader_parameter(&"terrain_range", Vector2(lo, span))
 	_material.set_shader_parameter(&"terrain_uv", _terrain_uv())
+
+
+## 每个点周围约半米内有多少地方长草（0–255）。草丛边上的草根照得到光，不该和草丛深处一样暗。
+func _crowd(grows: PackedByteArray) -> PackedByteArray:
+	var scaled := grows.duplicate()
+	for i in scaled.size():
+		scaled[i] *= 255
+	var image := Image.create_from_data(_hm.x, _hm.y, false, Image.FORMAT_L8, scaled)
+	var small := (Vector2(_hm) * ground_resolution / 0.5).ceil().clamp(Vector2.ONE * 2.0, Vector2(_hm))
+	image.resize(int(small.x), int(small.y), Image.INTERPOLATE_TRILINEAR)
+	image.resize(_hm.x, _hm.y, Image.INTERPOLATE_BILINEAR)
+	return image.get_data()
 
 
 func _terrain_uv() -> Vector4:
