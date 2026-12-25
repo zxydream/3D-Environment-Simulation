@@ -132,7 +132,8 @@ void fragment() {
 		}
 		// 细枝在远处不到一个像素宽：按疏密画成一小撮一小撮的，既不会整片消失，也不会糊成一团
 		float tuft = textureLod(noise_map, v_q01.xy * 5.3 + v_rnd.xz, 0.0).g - 0.5;
-		float thick = sat((b.g * (1.35 + tuft * 1.6) - 0.46) * 3.0 + 0.46);      // 边缘收紧，各种渲染器的粗细才一致
+		float gone = smoothstep(0.5, 3.5, burn);      // 着火以后细枝先烧光，只剩粗的枝干
+		float thick = sat((b.g * (1.35 + tuft * 1.6 * (1.0 - gone)) - 0.75 * gone - 0.46) * 3.0 + 0.46);      // 边缘收紧，各种渲染器的粗细才一致
 		b *= thick / max(b.g, 1e-3);
 		s = mix(s, vec4(b.r, 0.0, b.g * 0.85, b.g), fallen);
 	} else {
