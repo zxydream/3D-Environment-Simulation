@@ -92,6 +92,7 @@ grass.rebuild()                                    # 改了地形后重新贴合
 grass.quality = GrassField3D.Quality.LOW           # 切换画质
 grass.density_mask = my_texture                    # 白长草、黑不长：道路、建筑、割草
 grass.get_interaction_texture()                    # 压痕贴图，可给泥地、雪地材质复用
+grass.get_blade_height()                           # 此刻草有多高（米），已经算上季节
 
 # 3 秒内逐渐起大风
 create_tween().tween_property(grass.wind, "strength", 1.2, 3.0)

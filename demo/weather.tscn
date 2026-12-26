@@ -27,6 +27,7 @@
 [ext_resource type="Script" path="res://addons/fire_heat/heat_field_3d.gd" id="24_heat"]
 [ext_resource type="Script" path="res://addons/fire_heat/campfire_3d.gd" id="25_camp"]
 [ext_resource type="Script" path="res://addons/ambient_sound/ambient_sound_3d.gd" id="26_sound"]
+[ext_resource type="Script" path="res://addons/wildlife/wildlife_3d.gd" id="27_wild"]
 
 [sub_resource type="Gradient" id="Gradient_woods"]
 offsets = PackedFloat32Array(0.06, 0.12, 0.3, 0.5)
@@ -105,7 +106,7 @@ height = 1.1
 radial_segments = 22
 rings = 6
 
-[node name="WeatherDemo" type="Node3D" unique_id=775340892 node_paths=PackedStringArray("sky", "river", "field", "forest", "heat", "campfire", "sound", "landscape", "ball", "camera", "hud", "drifters", "rocks")]
+[node name="WeatherDemo" type="Node3D" unique_id=775340892 node_paths=PackedStringArray("sky", "river", "field", "forest", "heat", "campfire", "wildlife", "sound", "landscape", "ball", "camera", "hud", "drifters", "rocks")]
 script = ExtResource("1_lyb76")
 sky = NodePath("SkyWeather3D")
 river = NodePath("River3D")
@@ -113,6 +114,7 @@ field = NodePath("GrassField3D")
 forest = NodePath("TreeField3D")
 heat = NodePath("HeatField3D")
 campfire = NodePath("Campfire3D")
+wildlife = NodePath("Wildlife3D")
 sound = NodePath("AmbientSound3D")
 landscape = NodePath("Landscape")
 ball = NodePath("Actors/PlayerBall")
@@ -331,6 +333,9 @@ script = ExtResource("24_heat")
 [node name="Campfire3D" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.5, 0.85, 7.5)
 script = ExtResource("25_camp")
+
+[node name="Wildlife3D" type="Node3D" parent="."]
+script = ExtResource("27_wild")
 
 [node name="AmbientSound3D" type="Node" parent="."]
 script = ExtResource("26_sound")

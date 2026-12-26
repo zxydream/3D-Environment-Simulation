@@ -219,6 +219,18 @@ func get_tree_shape(i: int) -> Dictionary:
 			trunk_radius = s.trunk_radius * k, evergreen = s.evergreen}
 
 
+## 第 i 棵树上可以停鸟、挂灯笼的枝头（世界坐标）。都在真正的树枝上，冬天叶子落光了也不会悬空。
+func get_perches(i: int) -> PackedVector3Array:
+	if i < 0 or i >= _pos.size() or _scale[i] <= 0.0:
+		return PackedVector3Array()
+	var s := _species_of(i)
+	var v := _variant[i] % s.variants
+	var key := [s.structure_key(), v]
+	if not _perches.has(key):
+		_perches[key] = TreeMeshBuilder.perches(s, v)
+	return global_transform * _local_transform(i) * (_perches[key] as PackedVector3Array)
+
+
 ## 落叶树现在还剩多少叶子（0–1），已经算上季节。
 func get_leaf_amount() -> float:
 	return _season.leaves
@@ -616,6 +628,7 @@ func _build_bodies() -> void:
 
 ## 在工作线程里生成所有树的网格，再拍远景照片。同样参数的网格在多片树林之间共用。
 static var _cache := {}
+static var _perches := {}              # 每种树形的枝头，见 get_perches()
 
 func _build_kinds() -> void:
 	_dirty_shape = false
