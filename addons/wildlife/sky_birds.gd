@@ -7,7 +7,7 @@ enum Flight { PERCH, SWOOP, CIRCLE, VEE }
 ## beat 每秒扇几下、扇幅；glide 滑翔的比例；dihedral 翅膀上翘；radius 活动半径；turn 角速度；scatter 掠飞时乱晃的幅度、盘旋时散开的弧度；
 ## heights 离地最低、最高；far 从多远来；stay、away 每次待多少秒、隔多少秒再来
 const HABITS := {
-	swallow = {flight = Flight.SWOOP, beat = Vector2(6.0, 0.80), glide = 0.55, dihedral = -0.04, chord = 0.045, size = 1.55, radius = 21.0, turn = 0.42, scatter = 0.0,
+	swallow = {flight = Flight.SWOOP, beat = Vector2(6.0, 0.80), glide = 0.55, dihedral = -0.04, chord = 0.045, size = 1.4, radius = 21.0, turn = 0.42, scatter = 0.0,
 			heights = Vector2(0.8, 9.0), far = 170.0, stay = Vector2(120, 260), away = Vector2(10, 30)},
 	bat = {flight = Flight.SWOOP, beat = Vector2(9.0, 0.95), glide = 0.0, dihedral = 0.05, chord = 0.07, size = 1.7, radius = 9.0, turn = 0.62, scatter = 0.55,
 			heights = Vector2(2.0, 6.0), far = 90.0, stay = Vector2(90, 200), away = Vector2(10, 40)},
@@ -147,6 +147,18 @@ func settle(eye: Vector3) -> void:
 	if goal >= 0.04 and _habit.flight != Flight.VEE and (not needs_ground() or _host.ground.ready):
 		_arrive(eye)
 		presence = 1.0
+
+
+## 日历在快进：不该在的马上不见，该在的直接就位。雁群重新从地平线上来。
+func catch_up(by: float, eye: Vector3) -> void:
+	if _habit.flight == Flight.VEE:
+		if _visiting:
+			_visiting = false
+			_until = _host.clock + randf_range(0.0, 4.0)
+	elif goal < 0.02:
+		presence = maxf(presence - by, 0.0)
+	elif not _visiting:
+		settle(eye)
 
 
 func is_here() -> bool:

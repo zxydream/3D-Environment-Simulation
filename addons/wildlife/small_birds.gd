@@ -73,7 +73,7 @@ func update() -> bool:
 ## 在物理帧里调用。每次最多让一群动身，找落脚点的射线不会挤在一帧里。
 func think() -> void:
 	var now := _host.clock
-	var wanted := ceili(goal * _flocks.size() - 0.15) if goal > 0.05 else 0
+	var wanted := _wanted()
 	_turn = (_turn + 1) % maxi(_flocks.size(), 1)
 	for n in _flocks.size():
 		var i := (n + _turn) % _flocks.size()
@@ -100,10 +100,33 @@ func think() -> void:
 				return
 
 
+## 现在该有几群。
+func _wanted() -> int:
+	return ceili(goal * _flocks.size() - 0.15) if goal > 0.05 else 0
+
+
 ## 刚进场景：直接停在各处，不用等它们飞来。
 func settle() -> void:
-	for i in mini(ceili(goal * _flocks.size() - 0.15), _flocks.size()):
+	for i in _wanted():
 		_appear(_flocks[i], true)
+
+
+## 日历在快进：不该在的当场消失，该在的直接停好，每次安顿一群。
+func catch_up() -> void:
+	var now := _host.clock
+	var wanted := _wanted()
+	var placed := false
+	for i in _flocks.size():
+		var f := _flocks[i]
+		var leaving := f.away and now < f.settled
+		if leaving or not f.away and (i >= wanted or not _host.is_in_season(&"small_bird", f.species)):
+			_vanish(f)
+			f.away = true
+			f.settled = now
+			f.until = now
+		if f.away and i < wanted and not placed and now >= f.until:
+			_appear(f, true)
+			placed = true
 
 
 ## 打雷、爆炸：周围的鸟全都惊起。

@@ -38,6 +38,7 @@ const TIERS: Array[Dictionary] = [
 ]
 const SPECIES := {&"butterfly": Species.BUTTERFLIES, &"dragonfly": Species.DRAGONFLIES, &"small_bird": Species.SMALL_BIRDS}
 const WARM_FRAMES := 8               # 载入后先画几帧看不见的，提前编译好着色器
+const SKIP := 0.1                    # 0.1 秒里走过这么多小时（或七分之一这么多个季节）就算快进
 const WRAP := 3600.0                 # 时钟走到这里就回到零点，数值太大着色器里会丢精度
 
 @export var quality := Quality.MEDIUM: set = _set_quality
@@ -109,6 +110,9 @@ var _movers := {}                             # 会动的东西 -> {at, speed}
 var _near := []                               # 其中离镜头最近的两个
 var _slow := 0.0
 var _slower := 0.0
+var _date := Vector2.INF                      # 上次查日历时的季节和钟点
+var _skipped := 0.0                           # 日历走得比平时快时，多走了多少，见 _catch_up
+var _hurry := 0
 var _warm := 0
 var _settled := false
 var _born := 0
@@ -306,6 +310,9 @@ func _physics_process(_delta: float) -> void:
 		if _weather.is_empty() and is_instance_valid(_sky) and Engine.get_physics_frames() - _born < 30:
 			return                    # 等天气插件告诉我们现在是什么季节
 		_settle()
+	if _skipped > 0.0:
+		_catch_up(_skipped)
+		_skipped = 0.0
 	var budget := 6                   # 每个物理帧最多看几格新地面，一格约百分之一毫秒
 	for s in _swarms:
 		if s.level > 0.0:
@@ -337,6 +344,22 @@ func _settle() -> void:
 			ground.follow(eye)
 			ground.look(GroundMap.N * GroundMap.N)
 		b.settle(eye)
+	_skipped = 0.0
+
+
+## 日历在快进，或者一下子跳到了别的季节、别的时辰：不合时宜的当场换掉，免得萤火虫还飞在雪地里。
+func _catch_up(by: float) -> void:
+	var skipping := by > SKIP
+	for s in _swarms:
+		s.level = move_toward(s.level, s.goal, by)
+		if skipping:
+			s.renew()
+	if _moths.goal < _moths.level:
+		_moths.level = maxf(_moths.level - by, _moths.goal)
+	if skipping:
+		_birds.catch_up()
+		for b in _sky_birds:
+			b.catch_up(by, eye)
 
 
 # ------------------------------------------------------------------ 季节、时辰、天气
@@ -355,6 +378,16 @@ func _consult_calendar() -> void:
 		rain = _weather.get("rain", 0.0), snow = _weather.get("snow", 0.0),
 	}
 	now.daylight = _weather.get("daylight", 0.03 + 0.97 * smoothstep(-6.0, 12.0, now.sun_height))
+	# 0.1 秒里走了多少日子。天气插件报的季节和钟点是一小格一小格跳的，平常的流逝不算
+	if _date.is_finite():
+		var by := maxf(absf(wrapf(now.season - _date.x, -2.0, 2.0)) - 0.005, 0.0) * 7.0 + maxf(absf(wrapf(hour - _date.y, -12.0, 12.0)) - 0.12, 0.0)
+		if by > SKIP:
+			_hurry = 5                # 太阳和天光晚一拍才跟上，再赶半秒
+		elif _hurry > 0:
+			_hurry -= 1
+			by = 0.2
+		_skipped += by
+	_date = Vector2(now.season, hour)
 	_activity = Calendar.activity(now)
 	migration = Calendar.migration(now.season)
 	is_rough = now.rain + now.snow > 0.35 or now.wind_speed > 9.0

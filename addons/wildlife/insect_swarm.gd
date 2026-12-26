@@ -120,6 +120,14 @@ func recheck() -> void:
 		return
 
 
+## 季节一下子变了：不合时令的那几只排队重挑，不等 recheck 慢慢轮到。
+func renew() -> void:
+	for c in _order:
+		var species := roundi(node.multimesh.get_instance_transform(_cells[c]).basis.z.x)
+		if not _host.is_in_season(kind, species) and not _queue.has(c):
+			_queue.append(c)
+
+
 ## 把正在出现、离开的那几只的出场次序推到活跃程度的边上，着色器就会让它们长大或缩小。
 func _fade(delta: float) -> void:
 	for c: Vector2i in _fading.keys():

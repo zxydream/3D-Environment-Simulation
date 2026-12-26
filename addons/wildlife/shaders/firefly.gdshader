@@ -3,7 +3,7 @@ shader_type spatial;
 render_mode unshaded, blend_add, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled, skip_vertex_transform;
 #include "wildlife_common.gdshaderinc"
 
-uniform vec3 glow : source_color = vec3(0.62, 1.0, 0.16);
+uniform vec3 glow : source_color = vec3(0.70, 1.0, 0.18);
 uniform float power = 1.0;
 uniform float pace = 1.0;                  // 天越暖闪得越勤
 
@@ -52,7 +52,7 @@ void vertex() {
 		vec3 to_cam = PROJECTION_MATRIX[3][3] > 0.5 ? INV_VIEW_MATRIX[2].xyz : (cam - at) / max(dist, 0.01);
 		vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), to_cam) + vec3(1e-4, 0.0, 0.0));
 		vec3 up = cross(to_cam, side);
-		float s = 0.24 * size * sqrt(lit);
+		float s = 0.19 * size * sqrt(lit);
 		float px = pixel_at(dist, PROJECTION_MATRIX, VIEWPORT_SIZE);
 		s = max(s, px * 5.0);
 		vec3 world = at + (side * v_corner.x + up * v_corner.y) * s + to_cam * min(0.10, dist * 0.2);
@@ -73,6 +73,6 @@ void fragment() {
 	}
 	float core = 1.0 - smoothstep(v_light.z * 0.4, v_light.z * (look == 1 ? 1.6 : 1.0), r);
 	vec3 tint = mix(to_linear(glow, OUTPUT_IS_SRGB), vec3(1.0, 0.86, 0.22), v_light.y * 0.35);
-	vec3 c = tint * (halo * 0.55 + core * 5.0) + vec3(core * 1.6);
+	vec3 c = tint * (halo * 0.45 + core * 5.0) + vec3(core * 1.6);
 	ALBEDO = from_linear(c * v_light.x * power, OUTPUT_IS_SRGB);
 }
