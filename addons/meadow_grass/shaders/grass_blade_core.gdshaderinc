@@ -478,6 +478,7 @@ void fragment() {
 	float t = sat(v_a.x);
 	float across = clamp(v_a.y, -1.0, 1.0);
 	float depth = sat(v_a.z);
+	float dry = sat(v_b.w);
 	vec3 up = VIEW_MATRIX[1].xyz;
 
 	// 截面法线外翻 -> 平面条带看起来像有厚度的弧面；再向上融合，让整片草受光柔和
@@ -493,7 +494,7 @@ void fragment() {
 	} else {
 		c = mix(to_linear(color_root, OUTPUT_IS_SRGB), to_linear(color_mid, OUTPUT_IS_SRGB), smoothstep(0.0, 0.5, t));
 		c = mix(c, to_linear(color_tip, OUTPUT_IS_SRGB), smoothstep(0.42, 1.0, t));
-		c = mix(c, to_linear(color_dry, OUTPUT_IS_SRGB) * (0.45 + 0.55 * t), v_b.w) * v_b.rgb;
+		c = mix(c, to_linear(color_dry, OUTPUT_IS_SRGB) * (0.45 + 0.55 * t), dry) * max(v_b.rgb, vec3(0.0));
 		// 中脉与纵向叶脉，只在近处出现，避免远处噪点
 		float near_detail = sat(1.0 - fwidth(across) * 2.2);
 		float rib = 1.0 - smoothstep(0.0, 0.26, abs(across));
@@ -505,9 +506,9 @@ void fragment() {
 	c *= brightness * mix(vec3(1.0), vec3(0.70, 0.76, 0.66), wetness);
 	c = mix(c, vec3(0.022, 0.016, 0.011), sat(v_fire.x));
 	ALBEDO = from_linear(mix(c, vec3(0.80, 0.85, 0.93), snow), OUTPUT_IS_SRGB);
-	ROUGHNESS = mix(mix(mix(roughness, 0.26, wetness), 0.85, sat(depth + v_b.w * 0.5)), 0.9, snow);
+	ROUGHNESS = mix(mix(mix(roughness, 0.26, wetness), 0.85, sat(depth + dry * 0.5)), 0.9, snow);
 	SPECULAR = mix(specular, 0.55, wetness * (1.0 - snow));
-	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * translucency * (1.0 - 0.55 * sat(v_b.w)) * mix(1.0, 0.4, depth) * (1.0 - snow) * (1.0 - sat(v_fire.x));
+	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * translucency * (1.0 - 0.55 * dry) * mix(1.0, 0.4, depth) * (1.0 - snow) * (1.0 - sat(v_fire.x));
 	if (v_fire.y > 0.0) {
 		EMISSION = from_linear(vec3(1.9, 0.50, 0.06) * v_fire.y, OUTPUT_IS_SRGB);
 	}
