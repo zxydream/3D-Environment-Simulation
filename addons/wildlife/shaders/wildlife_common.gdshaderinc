@@ -59,5 +59,5 @@ vec4 dodge(vec3 p) {
 
 // 一个像素在这个距离上有多大（米）。细小的东西至少画这么粗，远处才不会一闪一闪
 float pixel_at(float dist, mat4 projection, vec2 viewport) {
-	return 2.0 * dist / (abs(projection[1][1]) * viewport.y);
+	return 2.0 * (projection[3][3] > 0.5 ? 1.0 : dist) / (abs(projection[1][1]) * viewport.y);      // 正交镜头、阳光的阴影图里与远近无关
 }

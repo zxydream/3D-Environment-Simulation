@@ -79,7 +79,8 @@ func update(delta: float, eye: Vector3) -> bool:
 		# 活动中心慢慢跟着镜头走，偏向镜头前方
 		var ahead := _host.look_way
 		var goal_at := Vector2(eye.x + ahead.x * _habit.radius * 0.7, eye.z + ahead.y * _habit.radius * 0.7)
-		var at := Vector2(_center.x, _center.z).move_toward(goal_at, delta * 3.0)
+		var at := Vector2(_center.x, _center.z)
+		at = at.move_toward(goal_at, delta * clampf(at.distance_to(goal_at) * 0.25, 3.0, 25.0))
 		_center = Vector4(at.x, 0.0, at.y, _center.w)
 		material.set_shader_parameter(&"center", _center)
 	return presence > 0.0 or _visiting

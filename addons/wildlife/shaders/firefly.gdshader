@@ -49,7 +49,7 @@ void vertex() {
 		vec3 cam = INV_VIEW_MATRIX[3].xyz;
 		float dist = distance(at, cam);
 		lit *= 1.0 - smoothstep(reach * 0.8, reach, dist);
-		vec3 to_cam = (cam - at) / max(dist, 0.01);
+		vec3 to_cam = PROJECTION_MATRIX[3][3] > 0.5 ? INV_VIEW_MATRIX[2].xyz : (cam - at) / max(dist, 0.01);
 		vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), to_cam) + vec3(1e-4, 0.0, 0.0));
 		vec3 up = cross(to_cam, side);
 		float s = 0.24 * size * sqrt(lit);

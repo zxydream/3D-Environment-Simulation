@@ -245,6 +245,7 @@ func adopt(node: MultiMeshInstance3D, mm: MultiMesh, material: ShaderMaterial) -
 	node.multimesh = mm
 	node.material_override = material
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	node.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF      # 实例的变换里存的是行程，不能插值
 	node.top_level = true
 	node.custom_aabb = AABB(Vector3.ONE * -4000.0, Vector3.ONE * 8000.0)       # 位置由着色器算，引擎不知道画在哪
@@ -649,23 +650,23 @@ func branches_of(tree: Dictionary, count: int) -> PackedVector3Array:
 	return out
 
 
-## 在 at 周围 spread 米内找 count 个站得住的地方。open 时只要没有草、没有水的平地。
+## 在 at 周围 spread 米内找 count 个站得住的地方，不进草丛、不下水。open 时要的是平地，否则是石头、屋顶。
 func open_seats(at: Vector3, spread: float, count: int, open: bool) -> PackedVector3Array:
 	var out := PackedVector3Array()
 	var level := NAN
 	for i in count * 3:
 		if out.size() >= count:
 			break
-		var o := Vector2.from_angle(randf() * TAU) * sqrt(randf()) * spread
+		var o := Vector2.ZERO if i == 0 else Vector2.from_angle(randf() * TAU) * sqrt(randf()) * spread
 		var hit := _probe(at.x + o.x, at.z + o.y)
 		if hit.is_empty() or (hit.normal as Vector3).y < (0.9 if open else 0.7):
 			continue
 		var p: Vector3 = hit.position
 		if is_nan(level):
 			level = p.y
-			if open and (p.y > eye.y + 6.0 or not survey_is_bare(p)):
+			if open and (p.y > eye.y + 6.0 or _is_in_grass(p)):
 				return out
-		if absf(p.y - level) > 0.8 or not survey_is_bare(p) and open:
+		if absf(p.y - level) > 0.8 or _is_in_grass(p):
 			continue
 		var unfit := false
 		for w in _waters:
@@ -677,11 +678,11 @@ func open_seats(at: Vector3, spread: float, count: int, open: bool) -> PackedVec
 	return out
 
 
-func survey_is_bare(p: Vector3) -> bool:
+func _is_in_grass(p: Vector3) -> bool:
 	for f in _grass:
-		if is_instance_valid(f) and f.get_fuel_at(p) > 0.0:
-			return false
-	return true
+		if is_instance_valid(f) and f.get_fuel_at(p) > 0.0 and p.y < f.get_height_at(p) + 0.35:
+			return true
+	return false
 
 
 # ------------------------------------------------------------------ 设置
