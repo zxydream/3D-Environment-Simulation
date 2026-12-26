@@ -50,7 +50,7 @@ func _ready():
 	add_to_group("weather_listener")
 
 # 都是 0–1：rain 雨，snow 雪，wetness 地面湿度，puddles 积水，snow_cover 积雪，gust 阵风强弱，daylight 天有多亮
-# season 从 0 到 4：0 初春，1 初夏，2 初秋，3 初冬
+# season 从 0 到 4：0 初春，1 初夏，2 初秋，3 初冬。hour 是钟点（0–24），sun_height 是太阳高度（度，落山后是负的）
 # wind_speed 单位米/秒，wind_direction 单位度，temperature 单位℃
 func _on_weather(w: Dictionary) -> void:
 	$Umbrella.visible = w.rain > 0.1

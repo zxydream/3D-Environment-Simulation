@@ -1,10 +1,10 @@
-# 3D Environment Simulation · 草地、河流、树林、天气、火与声音
+# 3D Environment Simulation · 草地、河流、树林、天气、火、小生物与声音
 
-Godot 4.8 / Forward+。六个可以单独拷走的插件，加三个演示场景。打开项目按 **⌘B**（Windows / Linux 为 F5）运行，首次要编译着色器，约 2 秒。
+Godot 4.8 / Forward+。七个可以单独拷走的插件，加三个演示场景。打开项目按 **⌘B**（Windows / Linux 为 F5）运行，首次要编译着色器，约 2 秒。
 
 | 场景 | 内容 |
 |---|---|
-| `demo/weather.tscn`（默认） | 高山河谷，六个插件一起用：昼夜、七种天气、三千棵树，草、树和河跟着下雨、涨水、积雪、结冰；四季变化，春天开花、秋天红叶、冬天光枝；可以点火烧草烧树，篝火融雪 |
+| `demo/weather.tscn`（默认） | 高山河谷，七个插件一起用：昼夜、七种天气、三千棵树，草、树和河跟着下雨、涨水、积雪、结冰；四季变化，春天开花、秋天红叶、冬天光枝；蝴蝶、飞鸟、萤火虫按季节和时辰出现；可以点火烧草烧树，篝火融雪 |
 | `demo/main.tscn` | 10×10 米草地：风浪、压草轨迹、密度、8 种风格 |
 | `demo/river.tscn` | 20×14 米河谷：流动的河、漂浮物、涟漪、6 种风格，草自动避开水面 |
 
@@ -32,13 +32,14 @@ addons/meadow_grass/   草地插件
 addons/river_water/    河流插件
 addons/tree_forest/    树林插件
 addons/fire_heat/      火与温度插件
+addons/wildlife/       小生物插件
 addons/ambient_sound/  环境声音插件
-addons/sky_weather/    天空与天气插件。六者互不依赖，用哪个就拷哪个文件夹，放在一起会自动配合
+addons/sky_weather/    天空与天气插件。七者互不依赖，用哪个就拷哪个文件夹，放在一起会自动配合
 demo/                  演示场景。插件不依赖它，可以删
 ```
 
 **怎么用到其它项目、参数说明、性能建议**：
-[草地插件](addons/meadow_grass/README.md) · [河流插件](addons/river_water/README.md) · [树林插件](addons/tree_forest/README.md) · [天空与天气插件](addons/sky_weather/README.md) · [火与温度插件](addons/fire_heat/README.md) · [环境声音插件](addons/ambient_sound/README.md)
+[草地插件](addons/meadow_grass/README.md) · [河流插件](addons/river_water/README.md) · [树林插件](addons/tree_forest/README.md) · [天空与天气插件](addons/sky_weather/README.md) · [火与温度插件](addons/fire_heat/README.md) · [小生物插件](addons/wildlife/README.md) · [环境声音插件](addons/ambient_sound/README.md)
 
 ## 实测性能
 
@@ -57,6 +58,8 @@ Apple M6，1920×1080，4×MSAA，关闭垂直同步，固定镜头，在编辑�
 **加上树林**，420×420 米、3002 棵树。中档夏天整帧 5.3–6.3 ms，其中树 1.7–3.4 ms；秋冬最多 6.8 ms。各视角的数字见[树林插件说明](addons/tree_forest/README.md)。
 
 **点火**，中档多 0.7 ms（一堆篝火）到 1.7 ms（草地大火最旺时），没有火时约 0.1 ms。各档数字见[火与温度插件说明](addons/fire_heat/README.md)。
+
+**小生物**，低、中档最多多 0.06 ms，高档最多多 0.15 ms，脚本每帧约 0.06 ms。各档数字见[小生物插件说明](addons/wildlife/README.md)。
 
 **草地场景**，写实野草地，密度 1 倍：
 

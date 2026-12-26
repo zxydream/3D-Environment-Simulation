@@ -49,6 +49,7 @@ var _capsule := false
 
 
 func _enter_tree() -> void:
+	add_to_group(&"grass_interactor")      # 小生物插件用它知道有东西走近了
 	active.append(self)
 	_frame = -1
 	resolve_shape.call_deferred()

@@ -113,6 +113,23 @@ static func build(species: TreeSpecies, variant: int, low_poly: bool) -> Diction
 	return {lods = lods, reach = reach, top = top, ball = ball}
 
 
+## 主枝朝外的一段上能站住的几点（树自己的坐标）。只算骨架，不生成网格。
+static func perches(species: TreeSpecies, variant: int) -> PackedVector3Array:
+	var b := TreeMeshBuilder.new()
+	b._s = species
+	b._rng.seed = hash([species.shape_seed, variant, 77])
+	b._grow()
+	var out := PackedVector3Array()
+	for limb in b._limbs:
+		if limb.level != 1:
+			continue
+		for q: float in [0.62, 0.9]:
+			var f := q * (limb.points.size() - 1)
+			var k := int(f)
+			out.append(limb.points[k].lerp(limb.points[k + 1], f - k) + Vector3.UP * limb.radii[k])
+	return out
+
+
 static func commit(parts: Array) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
 	for part: Array in parts:

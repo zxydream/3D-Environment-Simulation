@@ -1001,7 +1001,7 @@ func _tell_listeners() -> void:
 		rain = state.rain, snow = state.snow, wetness = wetness, puddles = puddles, snow_cover = snow_cover,
 		wind_direction = wind_direction, wind_speed = state.wind, gust = state.gust,
 		temperature = snappedf(temperature, 0.1), daylight = snappedf(_daylight(), 0.02),
-		season = snappedf(get_season(), 0.004),
+		season = snappedf(get_season(), 0.004), hour = snappedf(time_of_day, 0.1), sun_height = roundf(rad_to_deg(asin(clampf(_sun_dir.y, -1.0, 1.0)))),
 	}
 	var count := get_tree().get_node_count_in_group(&"weather_listener")
 	var fresh := count != _listeners    # 刚加进来的节点也要知道现在的天气
