@@ -238,6 +238,11 @@ func get_height_at(world_position: Vector3) -> float:
 	return to_global(Vector3(local.x, _local_height(local.x, local.z), local.z)).y
 
 
+## 此刻草大约有多高（米），已经算上季节。
+func get_blade_height() -> float:
+	return (_look if _look else _get_profile()).blade_height
+
+
 ## 世界坐标处的草有多少可以烧：0 = 没有草，1 = 又高又密。HeatField3D 用它决定火能不能烧过来。
 func get_fuel_at(world_position: Vector3) -> float:
 	var p := to_local(world_position)

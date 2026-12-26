@@ -1,5 +1,5 @@
 extends Node3D
-## 天气演示：SkyWeather3D 带动草地、河流、树林、火和声音一起变化。六个插件互不依赖，放进同一个场景就会自动配合。
+## 天气演示：SkyWeather3D 带动草地、河流、树林、火、小生物和声音一起变化。七个插件互不依赖，放进同一个场景就会自动配合。
 
 @export var sky: SkyWeather3D
 @export var river: River3D
@@ -7,6 +7,7 @@ extends Node3D
 @export var forest: TreeField3D
 @export var heat: HeatField3D
 @export var campfire: Campfire3D
+@export var wildlife: Wildlife3D
 @export var sound: AmbientSound3D
 @export var landscape: Node3D
 @export var ball: RigidBody3D
@@ -68,7 +69,7 @@ func _build_panel() -> void:
 	hud.add_choices(&"season", SEASONS, int(sky.get_season()), 4)
 	hud.add_slider(&"day", "日期", 1.0, 365.0, sky.day_of_year)
 	hud.add_check(&"year", "季节流逝", sky.season_days > 0.0)
-	hud.add_check(&"forest", "显示树林", true)
+	hud.add_checks({&"forest": ["树林", true], &"wildlife": ["小生物", true]})
 	hud.add_title("火与温度")
 	hud.add_buttons({&"ignite": "点火", &"campfire": "篝火", &"restore": "恢复草木"})
 	hud.add_title("声音")
@@ -93,6 +94,7 @@ func set_quality(i: int) -> void:
 	field.quality = i as GrassField3D.Quality
 	forest.quality = i as TreeField3D.Quality
 	heat.quality = i as HeatField3D.Quality
+	wildlife.quality = i as Wildlife3D.Quality
 	hud.select_quality(i)
 
 
@@ -105,6 +107,7 @@ func set_style(i: int) -> void:
 	river.style = River3D.Style.TOON if toon else River3D.Style.CLEAR_STREAM
 	heat.look = i
 	campfire.look = i
+	wildlife.style = i as Wildlife3D.Style
 	for m: ShaderMaterial in [rocks[0].material, landscape.mountain_material]:
 		m.set_shader_parameter(&"look", i)
 	hud.select_style(i)
@@ -121,6 +124,7 @@ func _on_setting(id: StringName, v: float) -> void:
 		&"hour": sky.time_of_day = v
 		&"flow": sky.day_length = DAY_MINUTES if v > 0.5 else 0.0
 		&"forest": forest.visible = v > 0.5
+		&"wildlife": wildlife.visible = v > 0.5
 		&"season": _go_to_season(int(v))
 		&"day":
 			if _calendar:
@@ -226,13 +230,15 @@ func _process(delta: float) -> void:
 	hud.show_value(&"hour", sky.time_of_day, "%02d:%02d" % [int(sky.time_of_day), int(fposmod(sky.time_of_day, 1.0) * 60.0)])
 	var date := Time.get_date_dict_from_unix_time(int(sky.day_of_year - 1.0) * 86400)      # 1970 年不是闰年，第一天正好是 1 月 1 日
 	hud.show_value(&"day", sky.day_of_year, "%d月%d日" % [date.month, date.day])
+	var around := wildlife.get_present_kinds()
 	hud.set_stats("%d FPS" % roundi(1000.0 / maxf(_frame_ms, 0.01)),
-			"GPU %.2f ms · CPU %.2f ms\n气温 %.0f℃ · 河面结冰 %d%%\n地面湿度 %d%% · 积水 %d%% · 积雪 %d%%\n风速 %.1f 米/秒 · 绘制调用 %d" % [
+			"GPU %.2f ms · CPU %.2f ms\n气温 %.0f℃ · 河面结冰 %d%%\n地面湿度 %d%% · 积水 %d%% · 积雪 %d%%\n风速 %.1f 米/秒 · 绘制调用 %d\n小生物：%s" % [
 				RenderingServer.viewport_get_measured_render_time_gpu(vp),
 				RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu(),
 				sky.temperature, roundi(river.get_ice() * 100.0),
 				roundi(sky.wetness * 100.0), roundi(sky.puddles * 100.0), roundi(sky.snow_cover * 100.0), sky.get_wind().length(),
-				RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)])
+				RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
+				"、".join(around) if around else "这会儿没有"])
 
 
 # ------------------------------------------------------------------ 性能

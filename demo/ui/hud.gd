@@ -199,13 +199,22 @@ func select_choice(id: StringName, i: int) -> void:
 
 
 func add_check(id: StringName, text: String, value: bool) -> void:
-	var c := CheckButton.new()
-	c.text = text
-	c.button_pressed = value
-	c.focus_mode = Control.FOCUS_NONE
-	c.add_theme_font_size_override("font_size", 13)
-	c.toggled.connect(func(on: bool) -> void: setting_changed.emit(id, 1.0 if on else 0.0))
-	_box.add_child(c)
+	add_checks({id: [text, value]})
+
+
+## 几个开关排成一行：{id: [文字, 开没开]}
+func add_checks(items: Dictionary) -> void:
+	var row := HBoxContainer.new()
+	for id: StringName in items:
+		var c := CheckButton.new()
+		c.text = items[id][0]
+		c.button_pressed = items[id][1]
+		c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		c.focus_mode = Control.FOCUS_NONE
+		c.add_theme_font_size_override("font_size", 13)
+		c.toggled.connect(func(on: bool) -> void: setting_changed.emit(id, 1.0 if on else 0.0))
+		row.add_child(c)
+	_box.add_child(row)
 
 
 func add_buttons(items: Dictionary) -> void:
