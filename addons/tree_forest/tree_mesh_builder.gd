@@ -9,12 +9,14 @@ extends RefCounted
 ## 顶点数据约定：
 ##   COLOR    (摆动相位, 摆动幅度, 环境遮蔽, 随机色调)
 ##   CUSTOM0  (所属枝条轴心 / 叶簇中心 xyz, 优先级 0..1，越小越重要)
+##            树皮的第四个数：0 一直画，1 藏在树冠里、有叶子时远了就不画，2 同 1 且只在最后一级补上
 
 const LODS := 3
 ## 各级保留的叶簇比例。着色器里用的是同一组数。
 const KEEP: Array[float] = [1.0, 0.50, 0.24]
 const FORMAT := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 const GOLDEN := 2.39996323
+const HIDDEN_ABOVE := 0.6         # 最后一级不画 order 超过它的主枝
 ## 叶簇卡片裁成八边形，比整张方片少画约两成的空白像素
 const HULL: Array[Vector2] = [Vector2(-0.21, -0.5), Vector2(0.21, -0.5), Vector2(0.5, -0.21), Vector2(0.5, 0.21),
 		Vector2(0.21, 0.5), Vector2(-0.21, 0.5), Vector2(-0.5, 0.21), Vector2(-0.5, -0.21)]
@@ -83,7 +85,8 @@ var _low := 0.0                 # 树冠底、顶的高度
 var _high := 0.0
 
 
-## 只做计算，可以在工作线程里调用。返回 {lods = [[树皮数组, 树叶数组], ...], reach, top, ball}
+## 只做计算，可以在工作线程里调用。返回 {lods = [[树皮数组, 树叶数组], ...], reach, top, ball}。
+## 会落叶的树在三级之后多一份：远处的 1、2 级省掉的枝条。叶子落了才画，细枝才不会悬在半空。
 static func build(species: TreeSpecies, variant: int, low_poly: bool) -> Dictionary:
 	var b := TreeMeshBuilder.new()
 	b._s = species
@@ -101,6 +104,10 @@ static func build(species: TreeSpecies, variant: int, low_poly: bool) -> Diction
 			else:
 				b._mesh_cards(leaves, lod)
 		lods.append([bark.arrays(), leaves.arrays() if leaves.v.size() else []])
+	if species.sheds() and not low_poly:
+		var hidden := Part.new()
+		b._mesh_hidden_limbs(hidden)
+		lods.append([hidden.arrays(), []])
 	var reach := 0.0
 	var top := 0.0
 	var ball := 0.0          # 以树高一半为球心，包住整棵树的球
@@ -447,15 +454,24 @@ func _mesh_limbs(out: Part, lod: int, low_poly: bool) -> void:
 			0: sides = [12, 7, 5][lod]
 			1: sides = [6, 4, 3][lod]
 			2: sides = [4, 3, 3][lod]
-		if limb.level == 1 and lod == 2 and not bare and limb.order > 0.6:
-			continue      # 远处上部的枝条都藏在叶子里
+		if limb.level == 1 and lod == 2 and not bare and limb.order > HIDDEN_ABOVE:
+			continue      # 远处上部的枝条都藏在叶子里，光枝时由 _mesh_hidden_limbs 补上
 		if limb.level == 2 and not bare and lod > 0:
 			continue
-		_tube(out, limb, sides, 1 if lod == 0 or limb.level == 2 else 2, limb.level == 2 and not bare)
+		_tube(out, limb, sides, 1 if lod == 0 or limb.level == 2 else 2, 1.0 if limb.level == 2 and not bare else 0.0)
 
 
-## fades：到下一级 LOD 就没有了，着色器会让它随距离变细直到消失。
-func _tube(out: Part, limb: Limb, sides: int, skip: int, fades: bool) -> void:
+## 上面省掉的枝条：1、2 级的小枝，2 级的上部主枝。
+func _mesh_hidden_limbs(out: Part) -> void:
+	for limb in _limbs:
+		if limb.level == 2:
+			_tube(out, limb, 3, 2, 1.0)
+		elif limb.level == 1 and limb.order > HIDDEN_ABOVE:
+			_tube(out, limb, 3, 2, 2.0)
+
+
+## role 写进 CUSTOM0 的第四个数，见文件开头。
+func _tube(out: Part, limb: Limb, sides: int, skip: int, role: float) -> void:
 	var last := limb.points.size() - 1
 	var rows := PackedInt32Array()
 	for k in range(0, last, skip):
@@ -488,7 +504,7 @@ func _tube(out: Part, limb: Limb, sides: int, skip: int, fades: bool) -> void:
 			var r := limb.radii[at]
 			if limb.level == 0:
 				r *= 1.0 + 0.10 * sin(a * 3.0 + _rng.seed % 7) * exp(-maxf(p.y, 0.0) / (_s.trunk_radius * 4.0))    # 根部的棱
-			out.vert(p + n * r, n, Vector2(wraps * s / sides, along / 1.1), col, p, 0.9 if fades else 0.0)
+			out.vert(p + n * r, n, Vector2(wraps * s / sides, along / 1.1), col, p, role)
 	for k in rows.size() - 1:
 		for s in sides:
 			var q := first + k * (sides + 1) + s
