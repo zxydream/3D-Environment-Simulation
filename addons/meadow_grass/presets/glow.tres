@@ -39,3 +39,4 @@ translucency = 0.4
 seed_heads_per_m2 = 0.0
 color_flower = Color(0.78, 0.62, 1, 1)
 clover_per_m2 = 0.0
+season_strength = 0.0

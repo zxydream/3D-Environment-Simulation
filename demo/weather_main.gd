@@ -19,6 +19,9 @@ const PIXEL_BUDGET := 4100000.0
 const DAY_MINUTES := 10.0        # 演示里的一天有多长
 const RANGE := 30.0              # 木头漂出这个范围就送回上游
 const BALL_RANGE := 24.0         # 小球再近一些，跟着它的镜头才不会离开草地
+const SEASONS: PackedStringArray = ["春", "夏", "秋", "冬"]
+const SEASON_PEAKS: Array[float] = [0.56, 1.5, 2.55, 3.5]      # 点季节按钮时换到哪一天：花开、盛夏、红叶、隆冬
+const SEASON_DAYS := 0.5         # 季节流逝时，一季有几个游戏日（半天 = 5 分钟）
 const STYLES: PackedStringArray = ["写实", "旷野卡通"]
 
 var _stat_time := 0.0
@@ -26,6 +29,7 @@ var _frame_ms := 16.0
 var _testing := false
 var _notice := 0          # 第几条提示，用来判断过期的提示还该不该收起
 var _vsync := DisplayServer.VSYNC_ENABLED
+var _calendar: Tween
 
 
 func _ready() -> void:
@@ -60,10 +64,11 @@ func _build_panel() -> void:
 	hud.add_title("时间")
 	hud.add_slider(&"hour", "时刻", 0.0, 24.0, sky.time_of_day, "%.1f 时")
 	hud.add_check(&"flow", "时间流逝", sky.day_length > 0.0)
-	hud.add_title("树木")
+	hud.add_title("季节")
+	hud.add_choices(&"season", SEASONS, int(sky.get_season()), 4)
+	hud.add_slider(&"day", "日期", 1.0, 365.0, sky.day_of_year)
+	hud.add_check(&"year", "季节流逝", sky.season_days > 0.0)
 	hud.add_check(&"forest", "显示树林", true)
-	hud.add_slider(&"autumn", "秋色", 0.0, 1.0, forest.autumn)
-	hud.add_slider(&"leaves", "树叶", 0.0, 1.0, forest.leaf_amount)
 	hud.add_title("火与温度")
 	hud.add_buttons({&"ignite": "点火", &"campfire": "篝火", &"restore": "恢复草木"})
 	hud.add_title("声音")
@@ -78,6 +83,7 @@ func _build_panel() -> void:
 	hud.quality_picked.connect(set_quality)
 	hud.style_picked.connect(set_style)
 	hud.action.connect(_on_action)
+	sky.season_changed.connect(func(i: int) -> void: hud.select_choice(&"season", i))
 	sky.weather_changed.connect(func(w: int) -> void: hud.select_choice(&"weather", w))
 
 
@@ -115,10 +121,27 @@ func _on_setting(id: StringName, v: float) -> void:
 		&"hour": sky.time_of_day = v
 		&"flow": sky.day_length = DAY_MINUTES if v > 0.5 else 0.0
 		&"forest": forest.visible = v > 0.5
-		&"autumn": forest.autumn = v
-		&"leaves": forest.leaf_amount = v
+		&"season": _go_to_season(int(v))
+		&"day":
+			if _calendar:
+				_calendar.kill()
+			sky.day_of_year = v
+		&"year":
+			sky.season_days = SEASON_DAYS if v > 0.5 else 0.0
+			if v > 0.5 and sky.day_length <= 0.0:
+				_tell("时间停着。打开“时间流逝”，季节才会走")
 		&"volume": sound.volume = v
 		&"auto": sky.auto_change = 1.0 if v > 0.5 else 0.0
+
+
+## 日历往前快翻几秒，看得到花开叶落的过程。
+func _go_to_season(i: int) -> void:
+	if _calendar:
+		_calendar.kill()
+	var from := sky.get_season()
+	var ahead := fposmod(SEASON_PEAKS[i] - from, 4.0)
+	_calendar = create_tween()
+	_calendar.tween_method(func(x: float) -> void: sky.set_season(from + x), 0.0, ahead, 1.0 + ahead * 1.5)
 
 
 func _on_action(id: StringName) -> void:
@@ -201,6 +224,8 @@ func _process(delta: float) -> void:
 	_stat_time = 0.25
 	var vp := get_viewport().get_viewport_rid()
 	hud.show_value(&"hour", sky.time_of_day, "%02d:%02d" % [int(sky.time_of_day), int(fposmod(sky.time_of_day, 1.0) * 60.0)])
+	var date := Time.get_date_dict_from_unix_time(int(sky.day_of_year - 1.0) * 86400)      # 1970 年不是闰年，第一天正好是 1 月 1 日
+	hud.show_value(&"day", sky.day_of_year, "%d月%d日" % [date.month, date.day])
 	hud.set_stats("%d FPS" % roundi(1000.0 / maxf(_frame_ms, 0.01)),
 			"GPU %.2f ms · CPU %.2f ms\n气温 %.0f℃ · 河面结冰 %d%%\n地面湿度 %d%% · 积水 %d%% · 积雪 %d%%\n风速 %.1f 米/秒 · 绘制调用 %d" % [
 				RenderingServer.viewport_get_measured_render_time_gpu(vp),

@@ -26,7 +26,7 @@ uniform float view_zoom = 1.0;
 uniform sampler2D interaction_map : filter_linear, repeat_disable, hint_default_black;
 uniform vec4 interaction_window = vec4(0.0, 0.0, 0.1, 0.1);
 uniform sampler2D density_mask : filter_linear, repeat_disable, hint_default_white;  // 不长草的地方露出泥土
-uniform sampler2D grow_map : filter_linear, repeat_disable, hint_default_white;  // G 通道：太陡、水里、石头上不长草，露出泥土；B 通道：头顶没有遮挡
+uniform sampler2D grow_map : filter_linear, repeat_disable, hint_default_white;  // G 通道：太陡、水里、石头上不长草，露出泥土；B 通道：头顶没有遮挡，超过 1 的部分是树下的落叶
 uniform vec4 grow_uv = vec4(1.0, 1.0, 0.0, 0.0);
 uniform mat4 world_to_field;
 uniform vec2 field_size = vec2(0.0);
@@ -58,6 +58,11 @@ uniform float puddles : hint_range(0.0, 1.0) = 0.0;
 uniform float rain : hint_range(0.0, 1.0) = 0.0;
 uniform float snow_cover : hint_range(0.0, 1.0) = 0.0;
 
+group_uniforms season;        // 由 GrassField3D 写入
+uniform float litter : hint_range(0.0, 1.0) = 0.0;       // 树下铺了多少落叶
+uniform vec3 litter_a : source_color = vec3(0.78, 0.47, 0.10);
+uniform vec3 litter_b : source_color = vec3(0.62, 0.17, 0.06);
+
 varying vec3 v_world;
 varying vec3 v_normal;
 varying vec2 v_field;
@@ -80,6 +85,32 @@ float grows_at(vec2 field_uv) {
 float open_sky(vec2 field_uv) {
 	vec2 off = abs(field_uv - 0.5);
 	return max(smoothstep(0.35, 0.75, texture(grow_map, field_uv * grow_uv.xy + grow_uv.zw).b), step(0.5, max(off.x, off.y)));
+}
+
+// 一片片落叶：每个小格子里最多一片，两层错开叠在一起。返回颜色和有没有叶子。
+// blur 是一个像素有多宽（米），比叶子还宽时过渡到平均颜色，远看不会闪
+vec4 fallen_leaves(vec2 p, float cover, float blur) {
+	vec3 a = to_linear(litter_a, OUTPUT_IS_SRGB);
+	vec3 b = to_linear(litter_b, OUTPUT_IS_SRGB);
+	vec4 far = vec4(mix(a, b, 0.5) * 0.8, cover * 0.62);
+	float near = 1.0 - smoothstep(0.02, 0.07, blur);
+	if (near <= 0.0) {
+		return far;
+	}
+	vec4 leaf = vec4(0.0);
+	for (int i = 0; i < 2; i++) {
+		vec2 q = (i == 0 ? p : mat2(vec2(0.77, 0.64), vec2(-0.64, 0.77)) * p + 3.7) * 9.0;
+		vec2 cell = floor(q);
+		vec3 h = hash_u3(uvec3(ivec3(ivec2(cell) + 100000, i)));
+		vec2 at = q - cell - 0.5 - (h.xy - 0.5) * 0.35;
+		float turn = h.x * 40.0;
+		at = vec2(at.x * cos(turn) + at.y * sin(turn), at.y * cos(turn) - at.x * sin(turn));
+		float edge = length(at * vec2(1.0, 1.8)) + abs(at.x) * 0.25;
+		float on = step(h.z, cover) * smoothstep(0.46, 0.40 - blur * 6.0, edge);
+		leaf.rgb = mix(leaf.rgb, mix(a, b, fract(h.z * 17.0)) * mix(0.55, 1.1, h.y) * (1.0 - 0.35 * smoothstep(0.05, 0.0, abs(at.y))), on);
+		leaf.a = max(leaf.a, on);
+	}
+	return mix(far, vec4(leaf.a > 0.0 ? leaf.rgb / max(leaf.a, 0.3) * min(leaf.a, 1.0) : far.rgb, leaf.a), near);
 }
 
 // 该处的积雪：平缓的地方先白，陡坡上存不住
@@ -161,6 +192,13 @@ void fragment() {
 			surface = mix(surface, ash_color(ash, heat.x) * 1.6, burnt);
 			glow = embers(ash, heat.x) * burnt;
 		}
+		if (litter > 0.0) {
+			float under = sat(texture(grow_map, v_field * grow_uv.xy + grow_uv.zw).b - 1.0) * (1.0 - COLOR.r * layer_amount) * (1.0 - burnt);
+			if (under > 0.0) {
+				vec4 leaf = fallen_leaves(v_world.xz, under * litter, length(fwidth(v_world.xz)));
+				surface = mix(surface, leaf.rgb, leaf.a);
+			}
+		}
 		if (wetness + snow_cover > 0.0) {
 			float open_air = open_sky(v_field);
 			surface *= mix(1.0, 0.74, wetness * open_air);
@@ -226,6 +264,15 @@ void fragment() {
 			float grain = ash_grain(v_world.xz, (strands - 0.25) * 0.5);
 			albedo = mix(albedo, ash_color(grain, heat.x), burnt * mix(0.80, 1.0, fbm));
 			EMISSION = from_linear(embers(grain, heat.x) * burnt, OUTPUT_IS_SRGB);
+		}
+
+		if (litter > 0.0) {
+			float under = sat(texture(grow_map, v_field * grow_uv.xy + grow_uv.zw).b - 1.0) * (1.0 - burnt);
+			if (under > 0.0) {
+				vec4 leaf = fallen_leaves(v_world.xz, under * litter, length(fwidth(v_world.xz)));
+				albedo = mix(albedo, leaf.rgb, leaf.a);
+				shade *= 1.0 - 0.5 * leaf.a;
+			}
 		}
 
 		float wet = 0.0;

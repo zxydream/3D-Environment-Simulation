@@ -52,6 +52,9 @@ enum Bark { ROUGH, BIRCH }
 @export var leaf_light := Color(0.30, 0.40, 0.125): set = _set_leaf_light
 @export var autumn_a := Color(0.78, 0.47, 0.10): set = _set_autumn_a
 @export var autumn_b := Color(0.62, 0.17, 0.06): set = _set_autumn_b
+## 春天有多少比例的树会开花：0 = 不开，1 = 每一棵都开。
+@export_range(0.0, 1.0, 0.01) var blossom_ratio := 0.0: set = _set_blossom_ratio
+@export var blossom_color := Color(1.0, 0.80, 0.84): set = _set_blossom_color
 @export var translucency_color := Color(0.62, 0.78, 0.18): set = _set_translucency_color
 @export_range(0.0, 3.0, 0.01) var translucency := 0.6: set = _set_translucency
 @export var bark := Bark.ROUGH: set = _set_bark
@@ -85,6 +88,8 @@ func _set_leaf_dark(v: Color) -> void: leaf_dark = v; emit_changed()
 func _set_leaf_light(v: Color) -> void: leaf_light = v; emit_changed()
 func _set_autumn_a(v: Color) -> void: autumn_a = v; emit_changed()
 func _set_autumn_b(v: Color) -> void: autumn_b = v; emit_changed()
+func _set_blossom_ratio(v: float) -> void: blossom_ratio = v; emit_changed()
+func _set_blossom_color(v: Color) -> void: blossom_color = v; emit_changed()
 func _set_translucency_color(v: Color) -> void: translucency_color = v; emit_changed()
 func _set_translucency(v: float) -> void: translucency = v; emit_changed()
 func _set_bark(v: Bark) -> void: bark = v; emit_changed()

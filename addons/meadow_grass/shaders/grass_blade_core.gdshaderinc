@@ -64,6 +64,9 @@ uniform mat4 world_to_field;
 uniform vec2 field_size = vec2(10.0);
 uniform float tile_size = 1.25;
 uniform float edge_softness = 0.0;
+uniform float litter : hint_range(0.0, 1.0) = 0.0;       // 落叶多少。有些会挂在草尖上
+uniform vec3 litter_a : source_color = vec3(0.78, 0.47, 0.10);
+uniform vec3 litter_b : source_color = vec3(0.62, 0.17, 0.06);
 uniform sampler2D terrain_map : filter_linear, repeat_disable, hint_default_white;
 uniform vec4 terrain_uv = vec4(1.0, 1.0, 0.0, 0.0);
 uniform vec2 terrain_range = vec2(0.0);
@@ -300,6 +303,8 @@ void vertex() {
 
 		// 变稀的同时变宽，保持覆盖率。加宽量按屏幕像素封顶：近处永远不会变成"阔叶"
 		float widen = base_widen / max(min(keep, 1.0), 0.05);
+		// 树下的落叶挂在草尖上：挑一些草叶，把上半截变宽、换成落叶的颜色
+		float caught = litter > 0.0 && type == 0 ? step(r2.z, sat(terrain.b - 1.0) * litter * 0.20) * smoothstep(0.45, 0.62, t) : 0.0;
 		if (type == 0) {
 			float thin = blade_width * 0.5 * mix(0.72, 1.3, r2.y) * mix(0.6, 1.0, sat(h_rel * 1.3));
 			float half_w = thin * widen;
@@ -310,6 +315,7 @@ void vertex() {
 				half_w = min(half_w, max(thin * 1.3, pixel * max_pixel_width * 0.5));
 				// 细于一个像素的草叶加宽到可采样，减少远处闪烁
 				half_w = max(half_w, pixel * min_pixel_width * 0.5);
+				half_w = mix(half_w, max(half_w, 0.022), caught);
 			}
 			// 侧对镜头的草叶略微转向镜头，草丛更饱满（Ghost of Tsushima 的做法）
 			vec3 vside = normalize(cross(tangent, to_cam) + vec3(1e-4));
@@ -323,7 +329,7 @@ void vertex() {
 			world += side_draw * (VERTEX.x * half_w);
 #endif
 			v_a.y = sign(VERTEX.x);
-			v_c.w = 0.0;
+			v_c.w = caught;
 		} else {
 			float size = mix(0.8, 1.25, r2.y) * (1.0 + 0.06 * max(seen - 3.0, 0.0));
 #ifdef STYLIZED
@@ -388,6 +394,9 @@ void vertex() {
 		v_a.x = mix(t, 0.42 + 0.58 * t, max(far, 0.6 - 0.6 * crowd));
 		v_a.z = depth * (1.0 - 0.65 * press) * mix(1.0, 0.3, far) * mix(0.25, 1.0, crowd);
 		v_a.w = mix(0.28, 0.62, sat((seen - 2.0) / 14.0));
+		if (caught > 0.0) {
+			tint = mix(tint, mix(to_linear(litter_a, OUTPUT_IS_SRGB), to_linear(litter_b, OUTPUT_IS_SRGB), r1.x) * mix(0.7, 1.1, r1.y), caught);
+		}
 		v_b = vec4(tint, dry);
 		v_c.xyz = mat3(VIEW_MATRIX) * side;
 		VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;

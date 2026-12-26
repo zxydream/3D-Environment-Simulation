@@ -83,6 +83,12 @@ var style: Style = Style.MEADOW: set = _set_style, get = _get_style
 ## 跟随天气插件（SkyWeather3D）：风、打湿、雨点、积雪。场景里没有天气插件时不起作用。
 @export var react_to_weather := true: set = _set_react_to_weather
 
+@export_group("四季")
+## 跟随天气插件的日期：春天返青开花，夏天浓绿，秋天枯黄，树下铺着落叶。场景里没有天气插件时用下面的 Season。
+@export var follow_season := true: set = _set_follow_season
+## 季节：0 初春，1 初夏，2 初秋，3 初冬。可以每帧改，不会重建网格。变化的幅度在 Profile 的 Season Strength 里调。
+@export_range(0.0, 4.0, 0.01) var season := 1.0: set = _set_season
+
 @export_group("性能")
 ## 自适应：GPU 吃紧时自动缩短 LOD 距离，空闲时再恢复，画面密度不会突变。
 @export var adaptive := false: set = _set_adaptive
@@ -130,6 +136,10 @@ var density_scale: float:
 	get: return density
 	set(v): density = v
 
+var _season := 1.0        # 现在的季节
+var _look: GrassProfile   # Profile 在这个季节的样子
+var _has_litter := false
+var _litter_colors: Array[Color] = [Color.BLACK, Color.BLACK]
 var _capacity := 1.0      # 当前网格按几倍密度生成
 var _material: ShaderMaterial
 var _meshes: Array[ArrayMesh] = []
@@ -417,15 +427,29 @@ func _push_profile() -> void:
 	if _material == null:
 		return
 	var p := _get_profile()
-	p.apply_to(_material)
+	_look = p.in_season(_season)
+	_look.apply_to(_material)
 	var chance := 1.0 / GrassMeshBuilder.CANDIDATES
+	var growth := p.season_growth(_season)
 	# 草越稀，光线越容易照进草层
 	_material.set_shader_parameter(&"canopy_density", p.canopy_density * pow(minf(minf(PRESETS[quality].density, 1.0) * density, 1.4), 0.8))
 	_material.set_shader_parameter(&"canopy_ao", clampf(density, 0.0, 1.0))
 	_material.set_shader_parameter(&"self_shadow", 0.66 if p.look == GrassProfile.Look.REALISTIC else 0.88)
-	_material.set_shader_parameter(&"species_chance", Vector4(1.0, chance, chance, chance * 2.0))
+	_material.set_shader_parameter(&"species_chance", Vector4(1.0, chance * growth.x, chance * growth.y, chance * 2.0 * growth.z))
 	_structure = p.structure_key()
 	_push_ground()
+	_push_litter()
+
+
+## 落叶：入秋渐渐铺满，冬天变成褐色，开春被新草盖住。
+func _push_litter() -> void:
+	var fallen := smoothstep(2.35, 2.95, _season) * (1.0 - 0.45 * smoothstep(3.2, 4.0, _season)) if _season >= 2.0 else 0.55 * (1.0 - smoothstep(0.05, 0.60, _season))
+	var rotten := 0.9 * smoothstep(2.75, 3.5, _season) if _season >= 2.0 else 0.9
+	for m: ShaderMaterial in [_material, ground_material]:
+		if m:
+			m.set_shader_parameter(&"litter", fallen if _has_litter else 0.0)
+			m.set_shader_parameter(&"litter_a", _litter_colors[0].lerp(Color(0.30, 0.20, 0.12), rotten))
+			m.set_shader_parameter(&"litter_b", _litter_colors[1].lerp(Color(0.21, 0.14, 0.09), rotten))
 
 
 func _push_wind() -> void:
@@ -437,6 +461,14 @@ func _push_wind() -> void:
 func _on_weather(weather: Dictionary) -> void:
 	_weather = weather
 	_push_weather()
+	_update_season()
+
+
+func _update_season() -> void:
+	var now := fposmod(float(_weather.season) if follow_season and _weather.has("season") else season, 4.0)
+	if absf(now - _season) >= 0.003:
+		_season = now
+		_push_profile()
 
 
 func _push_weather() -> void:
@@ -501,7 +533,7 @@ func _push_ground() -> void:
 		return
 	ground_material.set_shader_parameter(&"noise_map", NOISE)
 	ground_material.set_shader_parameter(&"view_zoom", _zoom)
-	var p := _get_profile()
+	var p := _look if _look else _get_profile()
 	ground_material.set_shader_parameter(&"patch_scale", 1.0 / (p.patch_size * 3.0))
 	ground_material.set_shader_parameter(&"brightness", p.brightness)
 	ground_material.set_shader_parameter(&"undergrowth_color", p.color_root.lerp(p.color_mid, 0.8))
@@ -509,7 +541,8 @@ func _push_ground() -> void:
 	# 草冠的平均颜色：系数由实机画面标定，使远处地面与草面亮度一致
 	var c := p.color_mid.lerp(p.color_tip, 0.55).srgb_to_linear()
 	var k := lerpf(0.45, 1.0, dense)
-	ground_material.set_shader_parameter(&"canopy_color", Color(c.r * 0.74 * k, c.g * 0.66 * k, c.b * 1.4 * k).linear_to_srgb())
+	var dry := GrassProfile.season_dormancy(_season) * _get_profile().season_strength
+	ground_material.set_shader_parameter(&"canopy_color", Color(c.r * 0.74 * k, c.g * lerpf(0.66, 0.74, dry) * k, c.b * lerpf(1.4, 0.85, dry) * k).linear_to_srgb())
 	ground_material.set_shader_parameter(&"canopy_shade", 0.52 * pow(dense, 0.8))
 	ground_material.set_shader_parameter(&"undergrowth_near", lerpf(1.0, 0.45, dense))
 	# 草越稀，露出的泥土越多
@@ -901,6 +934,7 @@ func _upload_terrain(grows: PackedByteArray) -> void:
 		_roofed.resize(_heights.size())
 		_roofed.fill(0)
 	var crowd := _crowd(grows)
+	var litter := _gather_litter()
 	var data := PackedFloat32Array()
 	data.resize(_heights.size() * 4)
 	for i in _heights.size():
@@ -908,7 +942,7 @@ func _upload_terrain(grows: PackedByteArray) -> void:
 			_heights[i] = clampf(_heights[i], lo, hi)
 		data[i * 4] = (_heights[i] - lo) / span
 		data[i * 4 + 1] = grows[i]
-		data[i * 4 + 2] = 1.0 - _roofed[i]
+		data[i * 4 + 2] = 1.0 - _roofed[i] + (litter[i] if _has_litter else 0.0)      # 超过 1 的部分是落叶
 		data[i * 4 + 3] = crowd[i] / 255.0
 	var image := Image.create_from_data(_hm.x, _hm.y, false, Image.FORMAT_RGBAF, data.to_byte_array())
 	image.convert(Image.FORMAT_RGBAH)
@@ -917,6 +951,37 @@ func _upload_terrain(grows: PackedByteArray) -> void:
 	_material.set_shader_parameter(&"terrain_map", _terrain_tex)
 	_material.set_shader_parameter(&"terrain_range", Vector2(lo, span))
 	_material.set_shader_parameter(&"terrain_uv", _terrain_uv())
+
+
+## 每个点会落多少树叶（0–1）。落叶树由 TreeField3D 报上来。
+func _gather_litter() -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	_has_litter = false
+	var half := Vector3(size.x * 0.5, 0.0, size.y * 0.5)
+	var area := global_transform * AABB(-half, half * 2.0)
+	for blocker in _find_blockers():
+		if not blocker.has_method(&"get_leaf_litter"):
+			continue
+		var trees: PackedVector3Array = blocker.get_leaf_litter(area)
+		if trees.is_empty():
+			continue
+		if not _has_litter:
+			_has_litter = true
+			out.resize(_heights.size())
+			_litter_colors.assign(blocker.get_leaf_litter_colors())
+		var inv := global_transform.affine_inverse()
+		var gap := size / Vector2(_hm.x - 1, _hm.y - 1)
+		for t in trees:
+			var p := inv * Vector3(t.x, global_position.y, t.y)
+			var at := (Vector2(p.x, p.z) + size * 0.5) / gap
+			var r := t.z * 1.35 * inv.basis.get_scale().x
+			for z in range(maxi(ceili(at.y - r / gap.y), 0), mini(floori(at.y + r / gap.y), _hm.y - 1) + 1):
+				for x in range(maxi(ceili(at.x - r / gap.x), 0), mini(floori(at.x + r / gap.x), _hm.x - 1) + 1):
+					var d := ((Vector2(x, z) - at) * gap).length() / r
+					if d < 1.0:
+						var i := z * _hm.x + x
+						out[i] = minf(out[i] + 1.0 - smoothstep(0.35, 1.0, d), 1.0)
+	return out
 
 
 ## 每个点周围约半米内有多少地方长草（0–255）。草丛边上的草根照得到光，不该和草丛深处一样暗。
@@ -1237,6 +1302,16 @@ func _set_ground_material(v: ShaderMaterial) -> void:
 		_push_ground()
 		_push_weather()
 		_push_heat()
+
+
+func _set_follow_season(v: bool) -> void:
+	follow_season = v
+	_update_season()
+
+
+func _set_season(v: float) -> void:
+	season = v
+	_update_season()
 
 
 func _set_react_to_weather(v: bool) -> void:

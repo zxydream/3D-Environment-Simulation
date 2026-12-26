@@ -22,6 +22,7 @@ enum GroundMode {
 const STYLE_NAMES: PackedStringArray = ["写实", "旷野卡通", "低多边形"]
 const PRESET_NAMES: PackedStringArray = ["broadleaf", "birch", "pine"]
 const Baker := preload("tree_impostor_baker.gd")
+const LeafFall := preload("tree_leaf_fall.gd")
 
 ## LOD 距离按这个垂直视角标定，其它视角自动换算
 const REFERENCE_FOV := 60.0
@@ -40,6 +41,7 @@ const CARD_SHADERS := [preload("shaders/tree_impostor.gdshader"), preload("shade
 const BARK_SHADER := preload("shaders/tree_bark.gdshader")
 const SHADE_SHADER := preload("shaders/tree_shade.gdshader")
 const LEAF_MAPS := [preload("textures/leaf_broad.png"), preload("textures/leaf_small.png"), preload("textures/leaf_oak.png"), preload("textures/leaf_needle.png")]
+const TWIG_MAP := preload("textures/twig.png")
 const BARK_MAP := preload("textures/bark_rough.png")
 const NOISE := preload("textures/tree_noise.png")
 
@@ -56,10 +58,16 @@ const NOISE := preload("textures/tree_noise.png")
 @export var layout_seed := 1: set = _set_layout_seed
 
 @export_group("四季")
-## 0 = 夏天的绿色，1 = 深秋。常绿树不变。运行时可以随时改，没有开销。
+## 跟随天气插件（SkyWeather3D）的日期：春天发芽开花，秋天变色落叶，冬天光枝。场景里没有天气插件时用下面的 Season。
+@export var follow_season := true: set = _set_follow_season
+## 季节：0 初春，1 初夏，2 初秋，3 初冬。可以每帧改，没有开销，远处的树也不用重拍。
+@export_range(0.0, 4.0, 0.01) var season := 1.0: set = _set_season
+## 不管什么季节，至少有这么深的秋色：0 = 按季节来，1 = 深秋。常绿树不变。
 @export_range(0.0, 1.0, 0.01) var autumn := 0.0: set = _set_autumn
-## 树上还剩多少叶子：0 = 冬天的枯枝。常绿树不受影响。
+## 在季节之上再减掉一些叶子：1 = 按季节来，0 = 枯枝。常绿树不受影响。
 @export_range(0.0, 1.0, 0.01) var leaf_amount := 1.0: set = _set_leaf_amount
+## 落叶和花瓣飘落的多少。0 = 不飘。
+@export_range(0.0, 2.0, 0.01) var falling_leaves := 1.0: set = _set_falling_leaves
 @export_range(0.2, 3.0, 0.01) var brightness := 1.0: set = _set_brightness
 
 @export_group("地形")
@@ -108,7 +116,10 @@ class Kind:
 	var reach := 1.0
 	var top := 1.0
 	var radius := 1.0                  # 以 height/2 为球心，包住整棵树
-	var shots: Array[Resource] = []    # [深浅遮蔽, 法线, 按轮廓裁好的面片]
+	var shots: Array[Resource] = []    # [深浅遮蔽, 法线, 按轮廓裁好的面片, 光枝]
+
+	func sheds() -> bool:
+		return not species.evergreen and species.leaf_clusters > 0
 
 
 var _kinds: Array[Kind] = []
@@ -142,7 +153,8 @@ var _heat := {}                        # 热力图，见 HeatField3D
 var _heat_time := 0.0
 var _auto_scale := 1.0
 var _auto := Vector3.ZERO              # 累计：时间，GPU 毫秒，帧数
-var _shot_wait := -1.0
+var _season := {when = -1.0, autumn = 0.0, leaves = 1.0, spring = 0.0, bloom = 0.0, falling = 0.0, petals = 0.0}
+var _fall: LeafFall
 
 
 # ------------------------------------------------------------------ 公开接口
@@ -205,6 +217,36 @@ func get_tree_shape(i: int) -> Dictionary:
 	var k := _scale[i]
 	return {position = global_transform * _pos[i], height = s.height * k, crown_radius = s.crown_radius * k, crown_start = s.crown_start,
 			trunk_radius = s.trunk_radius * k, evergreen = s.evergreen}
+
+
+## 落叶树现在还剩多少叶子（0–1），已经算上季节。
+func get_leaf_amount() -> float:
+	return _season.leaves
+
+
+## 草地插件会问：秋天哪些地方会有落叶？返回 area（世界坐标）里每棵落叶树的 (x, z, 树冠半径)。
+func get_leaf_litter(area: AABB) -> PackedVector3Array:
+	_ensure_placed()
+	var out := PackedVector3Array()
+	for i in _pos.size():
+		var s := _species_of(i)
+		if _scale[i] > 0.0 and not s.evergreen and s.leaf_clusters > 0:
+			var p := global_transform * _pos[i]
+			var r := s.crown_radius * _scale[i]
+			if p.x > area.position.x - r and p.x < area.end.x + r and p.z > area.position.z - r and p.z < area.end.z + r:
+				out.append(Vector3(p.x, p.z, r))
+	return out
+
+
+## 落叶的两种颜色：按各树种的比重平均。
+func get_leaf_litter_colors() -> Array[Color]:
+	var a := Color(0, 0, 0, 0)
+	var b := Color(0, 0, 0, 0)
+	for s in _list():
+		if not s.evergreen and s.leaf_clusters > 0:
+			a += Color(s.autumn_a, 1.0) * s.weight
+			b += Color(s.autumn_b, 1.0) * s.weight
+	return [a / maxf(a.a, 0.001), b / maxf(b.a, 0.001)]
 
 
 ## 移除一棵树（砍伐、道路施工）。重新生成后会恢复。
@@ -300,10 +342,6 @@ func _process(delta: float) -> void:
 		_follow(cam.global_position)
 	if adaptive and not Engine.is_editor_hint():
 		_update_adaptive(delta)
-	if _shot_wait > 0.0:
-		_shot_wait -= delta
-		if _shot_wait <= 0.0:
-			_take_shots()
 
 
 func _camera() -> Camera3D:
@@ -366,6 +404,13 @@ func _flush() -> void:
 		_build_blocks()
 		_build_shades()
 		_update_lod()
+		if _fall:
+			_fall.free_all()
+		_fall = LeafFall.new(self)
+		_fall.set_season(self, _season)
+		_fall.show(is_visible_in_tree())
+		_push_weather()
+		_push_heat()
 	_building = false
 	_announce()
 	rebuilt.emit()
@@ -622,7 +667,6 @@ func _build_kinds() -> void:
 
 
 func _take_shots() -> void:
-	_shot_wait = -1.0
 	for i in _kinds.size():
 		var kind := _kinds[i]
 		var s := kind.species
@@ -630,16 +674,11 @@ func _take_shots() -> void:
 		for v in kind.lods:
 			meshes.append(v[0])
 		var shots := await Baker.bake(self, meshes, {
-			leaf_map = LEAF_MAPS[s.leaf], bark_map = BARK_MAP, noise_map = NOISE, solid = style == Style.LOW_POLY,
-			birch = float(s.bark), leaf_amount = 1.0 if s.evergreen else leaf_amount,
-		}, TIERS[quality].frame, kind.radius, s.height * 0.5)
+			leaf_map = LEAF_MAPS[s.leaf], twig_map = TWIG_MAP, bark_map = BARK_MAP, noise_map = NOISE, solid = style == Style.LOW_POLY,
+			birch = float(s.bark),
+		}, TIERS[quality].frame, kind.radius, s.height * 0.5, kind.sheds())
 		if shots.is_empty() or not is_inside_tree():
 			return
-		kind.card.set_shader_parameter(&"shot_map", shots[0])
-		kind.card.set_shader_parameter(&"shot_normal", shots[1])
-		for b in _blocks:
-			if b.kind == kind:
-				RenderingServer.multimesh_set_mesh(b.multimesh, shots[2].get_rid())
 		kind.shots = shots
 
 
@@ -703,8 +742,10 @@ func _build_shades() -> void:
 		var v := PackedVector3Array()
 		var uv := PackedVector2Array()
 		var root := PackedVector2Array()
+		var kept := PackedColorArray()
 		var idx := PackedInt32Array()
 		for i: int in groups[key]:
+			var keeps := Color(0.0 if _kinds[_kind[i]].sheds() else 1.0, 0.0, 0.0)
 			var r := _species_of(i).crown_radius * _scale[i] * 1.15
 			var n := _normal[i]
 			var side := n.cross(Vector3.BACK).normalized() * r
@@ -714,12 +755,14 @@ func _build_shades() -> void:
 				v.append(_pos[i] + side * q.x - front * q.y + n * (0.12 + r * 0.05))
 				uv.append(q)
 				root.append(Vector2(_pos[i].x, _pos[i].z))
+				kept.append(keeps)
 			idx.append_array([base, base + 1, base + 2, base, base + 2, base + 3])
 		var a := []
 		a.resize(Mesh.ARRAY_MAX)
 		a[Mesh.ARRAY_VERTEX] = v
 		a[Mesh.ARRAY_TEX_UV] = uv
 		a[Mesh.ARRAY_TEX_UV2] = root
+		a[Mesh.ARRAY_COLOR] = kept
 		a[Mesh.ARRAY_INDEX] = idx
 		var mesh := ArrayMesh.new()
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
@@ -758,6 +801,8 @@ func _follow(eye: Vector3) -> void:
 	for cell: Vector2i in _active.keys():
 		if not keep.has(cell):
 			_release(cell)
+	if _fall:
+		_fall.gather(self, p)
 
 
 func _acquire(cell: Vector2i) -> void:
@@ -841,6 +886,9 @@ func _free_instances() -> void:
 
 func _free_all() -> void:
 	_free_instances()
+	if _fall:
+		_fall.free_all()
+		_fall = null
 	for body in _bodies:
 		if is_instance_valid(body):
 			body.queue_free()
@@ -895,6 +943,8 @@ func _update_visible() -> void:
 		RenderingServer.instance_set_visible(b.rid, on)
 	for rid in _shades:
 		RenderingServer.instance_set_visible(rid, on)
+	if _fall:
+		_fall.show(on)
 
 
 ## 画面放大倍率：瞄准镜（窄视角）里的树看起来更大，LOD 距离按比例拉远。
@@ -943,16 +993,15 @@ func _push_all() -> void:
 		for m: ShaderMaterial in [kind.bark, kind.leaves, kind.card]:
 			m.set_shader_parameter(&"noise_map", NOISE)
 			m.set_shader_parameter(&"tree_height", s.height)
-			for key: StringName in [&"leaf_dark", &"leaf_light", &"autumn_a", &"autumn_b", &"translucency_color", &"translucency", &"bark_dark", &"bark_light"]:
+			for key: StringName in [&"leaf_dark", &"leaf_light", &"autumn_a", &"autumn_b", &"translucency_color", &"translucency", &"bark_dark", &"bark_light", &"blossom_color", &"blossom_ratio"]:
 				m.set_shader_parameter(key, s.get(key))
 			if toon:      # 风格化的颜色更明快
 				m.set_shader_parameter(&"leaf_dark", s.leaf_dark.lerp(s.leaf_light, 0.3))
 				m.set_shader_parameter(&"leaf_light", Color.from_hsv(s.leaf_light.h, minf(s.leaf_light.s * 1.02, 1.0), minf(s.leaf_light.v * 1.2, 1.0)))
 			m.set_shader_parameter(&"brightness", brightness)
-			m.set_shader_parameter(&"autumn", 0.0 if s.evergreen else autumn)
-			m.set_shader_parameter(&"leaf_amount", 1.0 if s.evergreen else leaf_amount)
 			m.set_shader_parameter(&"lod_keep", Vector2(TreeMeshBuilder.KEEP[1], TreeMeshBuilder.KEEP[2]))
 		kind.leaves.set_shader_parameter(&"leaf_map", LEAF_MAPS[s.leaf])
+		kind.leaves.set_shader_parameter(&"twig_map", TWIG_MAP)
 		kind.bark.set_shader_parameter(&"bark_map", BARK_MAP)
 		kind.bark.set_shader_parameter(&"birch", float(s.bark))
 		kind.bark.set_shader_parameter(&"look", style)
@@ -960,7 +1009,9 @@ func _push_all() -> void:
 		if kind.shots:
 			kind.card.set_shader_parameter(&"shot_map", kind.shots[0])
 			kind.card.set_shader_parameter(&"shot_normal", kind.shots[1])
-	_shade_material.set_shader_parameter(&"leaf_amount", leaf_amount)
+			kind.card.set_shader_parameter(&"shot_bare", kind.shots[3])
+			kind.card.set_shader_parameter(&"has_bare", kind.shots[3] != null)
+	_update_season(true)
 	_push_weather()
 	_push_heat()
 
@@ -969,6 +1020,8 @@ func _heat_materials() -> Array[ShaderMaterial]:
 	var out: Array[ShaderMaterial] = [_shade_material]
 	for kind in _kinds:
 		out.append_array([kind.bark, kind.leaves, kind.card])
+	if _fall:
+		out.append(_fall.get_material())
 	return out
 
 
@@ -999,7 +1052,37 @@ func _follows_weather() -> bool:
 ## 天气变化时由天气插件调用。没有天气插件也可以自己调用，例如 {wetness = 1.0, rain = 0.6, snow_cover = 0.0}。
 func _on_weather(weather: Dictionary) -> void:
 	_weather = weather
+	_update_season()
 	_push_weather()
+
+
+## 季节换算成树的样子。日期和现实里温带的阔叶林差不多：4 月发芽，9 月底变色，11 月落光。
+func _update_season(force := false) -> void:
+	var now := season
+	if follow_season and _weather.has("season"):
+		now = _weather.season
+	now = fposmod(now, 4.0)
+	if not force and absf(now - float(_season.when)) < 0.003:
+		return
+	_season = {
+		when = now,
+		autumn = maxf(autumn, smoothstep(2.05, 2.70, now)),
+		leaves = leaf_amount * smoothstep(0.15, 0.72, now) * (1.0 - smoothstep(2.45, 2.98, now)),
+		spring = 1.0 - smoothstep(0.45, 0.86, now),
+		bloom = smoothstep(0.14, 0.32, now) * (1.0 - smoothstep(0.55, 0.70, now)),
+		falling = falling_leaves * smoothstep(2.25, 2.60, now) * (1.0 - smoothstep(2.90, 3.05, now)),
+		petals = falling_leaves * smoothstep(0.40, 0.58, now) * (1.0 - smoothstep(0.74, 0.84, now)),
+	}
+	for kind in _kinds:
+		var sheds := kind.sheds()
+		for m: ShaderMaterial in [kind.bark, kind.leaves, kind.card]:
+			m.set_shader_parameter(&"autumn", _season.autumn if sheds else 0.0)
+			m.set_shader_parameter(&"leaf_amount", _season.leaves if sheds else 1.0)
+			m.set_shader_parameter(&"spring", _season.spring if sheds else 0.0)
+			m.set_shader_parameter(&"bloom", _season.bloom if sheds else 0.0)
+	_shade_material.set_shader_parameter(&"leaf_amount", _season.leaves)
+	if _fall:
+		_fall.set_season(self, _season)
 
 
 func _push_weather() -> void:
@@ -1010,13 +1093,14 @@ func _push_weather() -> void:
 		direction = float(_weather.get("wind_direction", 0.0))
 		strength = minf(0.06 + float(_weather.wind_speed) * 0.075, 1.5)
 		gust = 0.35 + float(_weather.get("gust", 0.5)) * 0.8
-	for kind in _kinds:
-		for m: ShaderMaterial in [kind.bark, kind.leaves, kind.card]:
-			m.set_shader_parameter(&"wind_direction", Vector2.from_angle(deg_to_rad(direction)))
-			m.set_shader_parameter(&"wind_strength", strength)
-			m.set_shader_parameter(&"wind_gust", gust)
-			for key: StringName in [&"wetness", &"rain", &"snow_cover"]:
-				m.set_shader_parameter(key, float(_weather.get(key, 0.0)) if react_to_weather else 0.0)
+	for m in _heat_materials():
+		if m == _shade_material:
+			continue
+		m.set_shader_parameter(&"wind_direction", Vector2.from_angle(deg_to_rad(direction)))
+		m.set_shader_parameter(&"wind_strength", strength)
+		m.set_shader_parameter(&"wind_gust", gust)
+		for key: StringName in [&"wetness", &"rain", &"snow_cover"]:
+			m.set_shader_parameter(key, float(_weather.get(key, 0.0)) if react_to_weather else 0.0)
 	# 积雪的地面上，树下的暗影淡一些
 	_shade_material.set_shader_parameter(&"strength", 0.75 - 0.30 * float(_weather.get("snow_cover", 0.0)))
 
@@ -1052,18 +1136,16 @@ func _set_edge_softness(v: float) -> void: edge_softness = v; _replace()
 func _set_species(v: Array[TreeSpecies]) -> void: species = v; _dirty_shape = true; _replace()
 func _set_style(v: Style) -> void: style = v; _restyle()
 func _set_quality(v: Quality) -> void: quality = v; _restyle()
-func _set_autumn(v: float) -> void: autumn = v; _push_all()
+func _set_follow_season(v: bool) -> void: follow_season = v; _update_season(true)
+func _set_season(v: float) -> void: season = v; _update_season()
+func _set_autumn(v: float) -> void: autumn = v; _update_season(true)
+func _set_leaf_amount(v: float) -> void: leaf_amount = v; _update_season(true)
+func _set_falling_leaves(v: float) -> void: falling_leaves = v; _update_season(true)
 func _set_brightness(v: float) -> void: brightness = v; _push_all()
 func _set_react_to_weather(v: bool) -> void: react_to_weather = v; _push_weather()
 func _set_wind_direction(v: float) -> void: wind_direction = v; _push_weather()
 func _set_wind_strength(v: float) -> void: wind_strength = v; _push_weather()
 func _set_lod_scale(v: float) -> void: lod_scale = v; _update_lod()
-
-
-func _set_leaf_amount(v: float) -> void:
-	leaf_amount = v
-	_push_all()
-	_shot_wait = 0.3      # 数值停下来以后再重拍远景
 
 
 func _set_collision(v: bool) -> void:

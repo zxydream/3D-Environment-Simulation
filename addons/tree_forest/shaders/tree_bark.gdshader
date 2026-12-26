@@ -26,7 +26,7 @@ void vertex() {
 	world += vec3(bend.x, -dot(bend, bend) * 0.5 / tree_height, bend.y) * h * h;
 	world += limb_sway(COLOR.r, COLOR.g / 0.6, bend, TIME);
 	v_burn = burn_age(origin) - max(CUSTOM0.y, 0.0) / tree_height * 5.0;
-	v_data = vec4(COLOR.b, COLOR.a, 1.0 - smoothstep(12.0, 26.0, dist), 1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist));
+	v_data = vec4(mix(1.0, COLOR.b, 0.4 + 0.6 * tree_foliage(v_rnd, tree_bloom(v_rnd))), COLOR.a, 1.0 - smoothstep(12.0, 26.0, dist), 1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist));
 	NORMAL = normalize(mat3(VIEW_MATRIX) * mat3(MODEL_MATRIX) * NORMAL);
 	VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
 }

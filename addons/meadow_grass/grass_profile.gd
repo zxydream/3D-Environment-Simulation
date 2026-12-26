@@ -70,6 +70,8 @@ enum Look {
 @export var color_mid := Color(0.235, 0.355, 0.095): set = _set_color_mid
 @export var color_tip := Color(0.47, 0.575, 0.205): set = _set_color_tip
 @export var color_dry := Color(0.64, 0.545, 0.31): set = _set_color_dry
+## 颜色、高矮和花跟着季节变化多少：1 = 春天返青、冬天枯黄，0 = 四季不变。
+@export_range(0.0, 1.0, 0.01) var season_strength := 1.0: set = _set_season_strength
 ## 枯叶比例。
 @export_range(0.0, 1.0, 0.01) var dry_ratio := 0.08: set = _set_dry_ratio
 ## 单株之间的明暗/色相差异。
@@ -102,6 +104,41 @@ enum Look {
 func structure_key() -> Array:
 	return [look, cast_shadow, blades_per_m2, clumps_per_m2, clumpiness, seed_heads_per_m2 > 0.0, flowers_per_m2 > 0.0,
 			clover_per_m2 > 0.0, seed_heads_per_m2, flowers_per_m2, clover_per_m2]
+
+
+## 这种草在某个季节的样子（0 初春，1 初夏，2 初秋，3 初冬）。返回调整过的副本；与原来没有差别时返回自己。
+## 只动材质参数，不影响网格，所以换季不用重建草地。
+func in_season(season: float) -> GrassProfile:
+	var dormant := season_dormancy(season) * season_strength
+	var fresh := smoothstep(0.10, 0.45, season) * (1.0 - smoothstep(0.55, 0.86, season)) * season_strength
+	if dormant < 0.002 and fresh < 0.002:
+		return self
+	# 秋天的枯草是金黄的，经过一冬褪成灰褐色
+	var faded := smoothstep(2.75, 3.4, season) if season >= 2.0 else 1.0
+	var straw := Color(0.62, 0.50, 0.25).lerp(Color(0.50, 0.43, 0.31), faded)
+	var out: GrassProfile = duplicate()
+	for key: StringName in [&"color_root", &"color_mid", &"color_tip", &"sheen_color", &"translucency_color"]:
+		var c: Color = get(key)
+		var light := c.get_luminance() * lerpf(1.18, 1.10, faded) / straw.get_luminance()
+		c = c.lerp(Color(c.r * 1.08, c.g * 1.10, c.b * 0.88), fresh)
+		out.set(key, c.lerp(Color(straw.r * light, straw.g * light, straw.b * light).clamp(), dormant))
+	out.dry_ratio = minf(dry_ratio + 0.30 * dormant, 1.0)
+	# 老草倒伏变矮，春天从矮处重新长起
+	var low := smoothstep(2.6, 3.4, season) if season >= 2.0 else 1.0 - smoothstep(0.15, 0.80, season)
+	out.blade_height = blade_height * (1.0 - 0.30 * low * season_strength)
+	return out
+
+
+## 草枯了多少：3 月起返青，5 月全绿，9 月中旬开始发黄，11 月底枯透。
+static func season_dormancy(season: float) -> float:
+	return 0.88 * (smoothstep(2.1, 2.85, season) if season >= 2.0 else 1.0 - smoothstep(0.05, 0.62, season))
+
+
+## 草穗、小花、三叶草各有平时的多少倍。花在晚春最多，入秋就谢了。
+func season_growth(season: float) -> Vector3:
+	var flowers := smoothstep(0.18, 0.50, season) * lerpf(lerpf(1.9, 1.0, smoothstep(0.62, 0.86, season)), 0.0, smoothstep(1.6, 2.6, season))
+	var ears := smoothstep(0.45, 0.86, season)
+	return Vector3.ONE.lerp(Vector3(ears, flowers, 1.0 - 0.8 * season_dormancy(season)), season_strength)
 
 
 func apply_to(material: ShaderMaterial) -> void:
@@ -171,6 +208,7 @@ func _set_color_root(v: Color) -> void: color_root = v; emit_changed()
 func _set_color_mid(v: Color) -> void: color_mid = v; emit_changed()
 func _set_color_tip(v: Color) -> void: color_tip = v; emit_changed()
 func _set_color_dry(v: Color) -> void: color_dry = v; emit_changed()
+func _set_season_strength(v: float) -> void: season_strength = v; emit_changed()
 func _set_dry_ratio(v: float) -> void: dry_ratio = v; emit_changed()
 func _set_color_variation(v: float) -> void: color_variation = v; emit_changed()
 func _set_patch_strength(v: float) -> void: patch_strength = v; emit_changed()

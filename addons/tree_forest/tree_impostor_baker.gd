@@ -6,6 +6,7 @@ extends RefCounted
 const FRAMES := 6
 const CARD_TILT := 0.42            # 视线仰角的正弦不超过它时用裁好的八边形，与着色器里的 CARD_TILT 相同
 const WEIGHT_FLOOR := 0.06         # 与着色器里的 WEIGHT_FLOOR 相同
+const AT_ONCE := 4                 # 同时拍几张大图。每张要占约 50 MB 显存，拍完就释放
 const SHADER := preload("shaders/tree_shot.gdshader")
 
 
@@ -16,45 +17,53 @@ static func frame_direction(x: int, y: int) -> Vector3:
 	return Vector3(p.x, 1.0 - absf(p.x) - absf(p.y), p.y).normalized()
 
 
-## meshes 是各个变体的网格。params 是拍照着色器的参数。返回 [深浅遮蔽, 法线, 裁好的面片]；场景中途退出时返回空数组。
-static func bake(host: Node, meshes: Array[ArrayMesh], params: Dictionary, frame_px: int, radius: float, center_y: float) -> Array[Resource]:
-	var shots: Array[SubViewport] = []
+## meshes 是各个变体的网格。params 是拍照着色器的参数。bare 表示会落叶：多拍一套光枝。
+## 返回 [深浅遮蔽, 法线, 裁好的面片, 光枝]；场景中途退出时返回空数组。
+static func bake(host: Node, meshes: Array[ArrayMesh], params: Dictionary, frame_px: int, radius: float, center_y: float, bare := false) -> Array[Resource]:
 	var px := frame_px * FRAMES
-	for mesh in meshes:
-		for pass_id in 2:
-			var view := _stage(mesh, params, px * 2, radius, center_y, pass_id == 1)
-			host.add_child(view, false, Node.INTERNAL_MODE_BACK)
-			shots.append(view)
-	await RenderingServer.frame_post_draw
-	await RenderingServer.frame_post_draw
-	var layers: Array[Array] = [[], []]
+	var passes := 3 if bare else 2
+	var layers: Array[Array] = [[], [], []]
 	var outlines: Array[PackedVector2Array] = []
 	outlines.resize(FRAMES * FRAMES)
-	for i in shots.size():
-		if not is_instance_valid(shots[i]):
+	for first in range(0, meshes.size() * passes, AT_ONCE):
+		if not is_instance_valid(host) or not host.is_inside_tree():
 			return []
-		var image := shots[i].get_texture().get_image()
-		shots[i].queue_free()
-		if image == null or image.is_empty():
-			return []
-		# 拍照时背景是 0，缩小求平均后正好是预乘的颜色和覆盖率：树叶再细，远处也不会变稀或发黑
-		image.convert(Image.FORMAT_RGBA8)
-		image.shrink_x2()
-		if i % 2 == 1:
-			image.convert(Image.FORMAT_RG8)
-		else:
-			_trace(image, outlines)
-		image.generate_mipmaps()
-		layers[i % 2].append(image)
+		var shots: Array[SubViewport] = []
+		for i in range(first, mini(first + AT_ONCE, meshes.size() * passes)):
+			var view := _stage(meshes[i / passes], params, px * 2, radius, center_y, i % passes)
+			host.add_child(view, false, Node.INTERNAL_MODE_BACK)
+			shots.append(view)
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		for n in shots.size():
+			if not is_instance_valid(shots[n]):
+				return []
+			var pass_id := (first + n) % passes
+			var image := shots[n].get_texture().get_image()
+			shots[n].queue_free()
+			if image == null or image.is_empty():
+				return []
+			# 拍照时背景是 0，缩小求平均后正好是预乘的颜色和覆盖率：树叶再细，远处也不会变稀或发黑
+			image.convert(Image.FORMAT_RGBA8)
+			image.shrink_x2()
+			if pass_id > 0:
+				image.convert(Image.FORMAT_RG8)
+			else:
+				_trace(image, outlines)
+			image.generate_mipmaps()
+			layers[pass_id].append(image)
 	var out: Array[Resource] = []
 	for list in layers:
+		if list.is_empty():
+			out.append(null)
+			continue
 		var images: Array[Image] = []
 		images.assign(list)
 		var tex := Texture2DArray.new()
 		if tex.create_from_images(images) != OK:
 			return []
 		out.append(tex)
-	out.append(_card(outlines))
+	out.insert(2, _card(outlines))
 	return out
 
 
@@ -146,7 +155,7 @@ static func _card(outlines: Array[PackedVector2Array]) -> ArrayMesh:
 	return mesh
 
 
-static func _stage(mesh: ArrayMesh, params: Dictionary, px: int, radius: float, center_y: float, normals: bool) -> SubViewport:
+static func _stage(mesh: ArrayMesh, params: Dictionary, px: int, radius: float, center_y: float, pass_id: int) -> SubViewport:
 	var view := SubViewport.new()
 	view.size = Vector2i(px, px)
 	view.own_world_3d = true
@@ -177,7 +186,7 @@ static func _stage(mesh: ArrayMesh, params: Dictionary, px: int, radius: float, 
 		for key: StringName in params:
 			m.set_shader_parameter(key, params[key])
 		m.set_shader_parameter(&"is_leaf", s == 1)
-		m.set_shader_parameter(&"write_normal", normals)
+		m.set_shader_parameter(&"mode", pass_id)
 		materials.append(m)
 	for y in FRAMES:
 		for x in FRAMES:

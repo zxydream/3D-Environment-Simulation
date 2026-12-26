@@ -69,6 +69,14 @@ grass._on_weather({rain = 0.5, wetness = 1.0, puddles = 0.6})
 grass._on_weather({snow_cover = 0.8})
 ```
 
+## 四季
+
+场景里有 Sky Weather 时跟着它的日期走：3 月起返青，晚春花最多，夏天浓绿，9 月中旬开始发黄，冬天枯黄变矮。有落叶树时，树下的地面铺着落叶，开春后被新草盖住。没有天气插件时自己给 `season`（0 初春，1 初夏，2 初秋，3 初冬）；不想变就关掉 `Follow Season`。
+
+- 只改材质参数，不重建网格，每帧改也可以
+- 颜色在你调好的配色上偏移，各种风格都适用。幅度由 Profile 的 `Season Strength` 决定，"秋日枯草"和"夜光幻境"默认是 0，四季不变
+- 地面要用 `grass_ground.gdshader` 并填到 `Ground Material`，地面才会一起变，落叶也画在它上面
+
 ## 和火一起用
 
 场景里有 Fire Heat 插件的 HeatField3D 时，草能被点燃，烧完露出焦土；篝火周围的雪会化开。焦土画在 `grass_ground.gdshader` 里，请把用它的地面材质填到 `Ground Material`。
@@ -102,6 +110,7 @@ create_tween().tween_property(grass.wind, "strength", 1.2, 3.0)
 | Quality | 画质档位。切换时重建一次网格 |
 | LOD Scale | 整体缩放 LOD 距离。运行时可随时改，不重建网格 |
 | React To Weather | 跟随天气插件，见上文。场景里没有天气插件时不起作用 |
+| Follow Season / Season | 跟随天气插件的日期；没有天气插件时手动给季节 |
 | Adaptive / Target FPS | 自适应：GPU 吃紧时自动缩短 LOD 距离，空闲后恢复 |
 | Ground Mode / Max Slope | 平地、贴合碰撞体、高度图；超过多陡的坡不长草 |
 | Ground Resolution | 贴合地形的采样间距，大地形可以调大来加快载入 |
