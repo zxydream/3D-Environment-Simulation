@@ -11,7 +11,7 @@ render_mode cull_disabled, skip_vertex_transform;
 #include "wildlife_common.gdshaderinc"
 
 uniform int flight = 0;                    // 上面四种之一
-uniform vec3 plumage[30];                  // 每个种类五种颜色：背、腹、翅、点缀、喙和腿
+uniform vec3 plumage[36];                  // 每个种类六种颜色：背、腹、翅、点缀、喙和腿、胸
 uniform vec2 beat = vec2(9.0, 0.6);        // 每秒扇几下，扇幅（弧度）
 uniform float glide = 0.0;                 // 滑翔的比例
 uniform float dihedral = 0.12;             // 滑翔时翅膀上翘多少
@@ -28,7 +28,7 @@ uniform float ground_tile = 144.0;
 
 varying flat int v_species;
 varying flat float v_part;
-varying vec2 v_feather;                    // 沿翼展、离前缘
+varying vec2 v_feather;                    // 沿翼展、离前缘。身体上是：胸前占多少
 varying flat float v_shade;                // 停在枝头时周围的叶子挡掉一些天光
 
 float ground_at(vec2 at) {
@@ -251,9 +251,12 @@ void vertex() {
 
 void fragment() {
 	// 顶点色是四种羽色各占多少，剩下的是喙和腿
-	int row = v_species * 5;
+	int row = v_species * 6;
 	vec4 t = COLOR;
 	vec3 belly = to_linear(plumage[row + 1], true);
+	if (v_part < 0.5) {
+		belly = mix(belly, to_linear(plumage[row + 5], true), v_feather.x);
+	}
 	vec3 c = to_linear(plumage[row], true) * t.r + belly * t.g + to_linear(plumage[row + 2], true) * t.b + to_linear(plumage[row + 3], true) * t.a;
 	c += to_linear(plumage[row + 4], true) * max(1.0 - t.r - t.g - t.b - t.a, 0.0);
 	if (v_part > 0.5 && v_part < 2.5) {

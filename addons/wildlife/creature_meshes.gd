@@ -12,7 +12,7 @@ const SHAPES := {
 		body = [Vector4(-0.086, 0.013, 0.0, 0.0), Vector4(-0.070, 0.015, 0.0055, 0.0055), Vector4(-0.066, 0.017, 0.012, 0.012), Vector4(-0.052, 0.020, 0.0195, 0.0195),
 				Vector4(-0.036, 0.014, 0.0200, 0.0210), Vector4(-0.014, 0.003, 0.0255, 0.0280), Vector4(0.012, 0.000, 0.0250, 0.0265), Vector4(0.036, 0.004, 0.0165, 0.0170),
 				Vector4(0.056, 0.008, 0.0060, 0.0060)],
-		beak = 2, cap = -0.044, eye = Vector4(0.0178, 0.0235, -0.058, 0.0030), legs = 0.022,
+		beak = 2, cap = -0.044, breast = 0.0, eye = Vector4(0.0178, 0.0235, -0.058, 0.0030), legs = 0.022,
 		shoulder = Vector3(0.018, 0.012, -0.018), tuck = 0.066,
 		wing = [Vector3(0.0, -0.016, 0.034), Vector3(0.030, -0.030, 0.036), Vector3(0.062, -0.030, 0.036), Vector3(0.090, -0.016, 0.032), Vector3(0.112, 0.010, 0.022)],
 		tail = Vector4(0.046, 0.108, 0.017, 0.10),
@@ -141,12 +141,13 @@ static func fireflies(count: int) -> ArrayMesh:
 ##   wing   从肩到翅尖的几个站位，每项 (离肩多远, 前缘 z, 后缘 z)
 ##   tail   (起点 z, 终点 z, 半宽, 中间比两侧短多少)：最后一项是正数时尾巴分叉，负数时是圆尾
 ##   beak   喙占前几个截面
+##   breast 到哪里为止用胸前的颜色（z），没写就没有
 ##   legs   腿长，0 = 不画腿
 ##   finger 翅尖分开的程度，猛禽用
 ## 顶点数据：
 ##   COLOR    背、腹、翅、点缀四种颜色各占多少，剩下的是喙和腿的颜色
 ##   CUSTOM0  xyz 收起翅膀时的位置，w 部位
-##   UV       (沿翼展 0–1, 前缘到后缘 0–1)；尾巴是 (离中线多远, 离尾根多远)
+##   UV       (沿翼展 0–1, 前缘到后缘 0–1)；尾巴是 (离中线多远, 离尾根多远)；身体是 (是不是胸前, 0)
 ##   UV2      翅膀：(左右 ±1, 肩离中线多远)
 static func bird(shape: Dictionary) -> ArrayMesh:
 	var s := Sheet.new()
@@ -169,7 +170,7 @@ static func bird(shape: Dictionary) -> ArrayMesh:
 			elif shape.has("cap") and c.x < float(shape.cap):       # 头顶或前胸的点缀色
 				var on := smoothstep(0.0, 0.5, out.y) if shape.get("cap_top", true) else smoothstep(0.3, -0.3, out.y)
 				tone = tone * (1.0 - on) + Color(0.0, 0.0, 0.0, on)
-			s.bird_vert(p, (out + Vector3(0.0, 0.0, lean)).normalized(), Vector2(0.0, 0.0), tone, p, Part.BODY)
+			s.bird_vert(p, (out + Vector3(0.0, 0.0, lean)).normalized(), Vector2(float(c.x < shape.get("breast", -INF)), 0.0), tone, p, Part.BODY)
 	for i in body.size() - 1:
 		for k in AROUND:
 			var q := i * (AROUND + 1) + k

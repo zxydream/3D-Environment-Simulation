@@ -240,7 +240,7 @@ func _set_wings(material: ShaderMaterial, list: Array[Array]) -> void:
 
 func _palette(list: Array) -> PackedVector3Array:
 	var a := Species.colors(list)
-	a.resize(30)
+	a.resize(36)
 	return a
 
 
@@ -687,10 +687,14 @@ func branches_of(tree: Dictionary, count: int) -> PackedVector3Array:
 func open_seats(at: Vector3, spread: float, count: int, open: bool) -> PackedVector3Array:
 	var out := PackedVector3Array()
 	var level := NAN
-	for i in count * 3:
+	var gap := spread * randf_range(0.15, 0.30)
+	var turn := randf() * TAU
+	for i in count * 4:            # 从中间一圈圈往外找；外面站不下，第二遍往空隙里挤
 		if out.size() >= count:
 			break
-		var o := Vector2.ZERO if i == 0 else Vector2.from_angle(randf() * TAU) * sqrt(randf()) * spread
+		var again := i >= count * 2
+		var k := i % (count * 2)
+		var o := Vector2.from_angle(turn + k * 2.4 + float(again)) * gap * sqrt(k) * randf_range(0.85, 1.15) * (0.6 if again else 1.0)
 		var hit := _probe(at.x + o.x, at.z + o.y)
 		if hit.is_empty() or (hit.normal as Vector3).y < (0.9 if open else 0.7):
 			continue
@@ -705,7 +709,7 @@ func open_seats(at: Vector3, spread: float, count: int, open: bool) -> PackedVec
 		for w in _waters:
 			unfit = unfit or is_instance_valid(w) and w.get_depth_at(p) > 0.0 and p.y < w.get_surface_height_at(p) + 0.02
 		for q in out:
-			unfit = unfit or p.distance_squared_to(q) < 0.05          # 别叠在一起
+			unfit = unfit or p.distance_squared_to(q) < 0.04          # 别叠在一起
 		if not unfit:
 			out.append(p)
 	return out

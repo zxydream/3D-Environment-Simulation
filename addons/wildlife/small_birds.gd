@@ -197,7 +197,7 @@ func _appear(f: Flock, at_once: bool) -> void:
 	if at_once or not _host.is_in_view(target):
 		for k in f.birds.size():
 			var b := f.birds[k]
-			_to[b] = place.seats[k % place.seats.size()]
+			_to[b] = _seat(place.seats, k)
 			_spot[b] = place.spot
 			_yaw[b] = randf() * TAU
 			_write(b, _to[b], _to[b], _spot[b], _spot[b], _host.clock - 100.0, 1.0, 0.0, Vector3.ZERO, f.species, _yaw[b])
@@ -290,15 +290,19 @@ func _rate(at: Vector3, f: Flock, danger: Vector3) -> float:
 	return score
 
 
+## 第 k 只站在哪里。地方不够时挨着别的鸟站。
+func _seat(seats: PackedVector3Array, k: int) -> Vector3:
+	var beside := Vector3.ZERO if k < seats.size() else Vector3(0.2, 0.0, 0.0).rotated(Vector3.UP, randf() * TAU)
+	return seats[k % seats.size()] + beside
+
+
 func _send(f: Flock, place: Dictionary, hurry: bool, danger: Vector3) -> void:
 	var now := _host.clock
 	var last_one := now
 	for k in f.birds.size():
 		var b := f.birds[k]
 		var from := _to[b]
-		var to: Vector3 = place.seats[k % place.seats.size()]
-		if k >= place.seats.size():
-			to += Vector3(randf_range(-0.12, 0.12), 0.0, randf_range(-0.12, 0.12))
+		var to := _seat(place.seats, k)
 		# 受惊时离得近的先飞；平时三三两两地走
 		var wait := randf() * 0.16 + clampf(from.distance_to(danger) - 2.0, 0.0, 6.0) * 0.05 if hurry else randf() * randf() * 2.6
 		var gap := from.distance_to(to)
