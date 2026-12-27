@@ -212,6 +212,7 @@ var _carry := 0.0                    # 水流带走的、还不足一格的距�
 var _follow_wait := 0
 var _awake := 0.0
 var _touch_on := false
+var _wipe := false                   # 下一步先把以前的涟漪清掉
 var _drops: Array[Vector4] = []
 var _area: Area3D
 var _bodies := {}                    # 水里的物体 -> 记录
@@ -1138,7 +1139,7 @@ func _restore_ice() -> void:
 		rec.wet = true
 	_drops.clear()
 	if _state:
-		_build_ripples()
+		_calm_down()
 	if was != is_frozen():
 		frozen_changed.emit(is_frozen())
 
@@ -1371,9 +1372,19 @@ func _build_ripples() -> void:
 		m.set_shader_parameter(&"window_size", _win_size)
 	_finish.set_shader_parameter(&"window_size", _win_size)
 	_set_param(&"touch_tex", _touch)
+	_calm_down()
+	_wipe = false      # 新的贴图本来就是空的
+
+
+## 水面立刻平静下来。贴图里的旧涟漪不用现在清，下次有东西碰到水面时，第一步就会把它们移到窗口外面去。
+func _calm_down() -> void:
+	_wipe = true
 	_win_center = _window_goal()
 	_carry = 0.0
 	_awake = 0.0
+	if _touch_on:
+		_touch_on = false
+		_set_param(&"touch_window", Vector4.ZERO)
 
 
 ## 涟漪窗口应该放在哪里：镜头前方的一段河道。
@@ -1423,7 +1434,8 @@ func _update_ripples(delta: float) -> void:
 	for m: ShaderMaterial in [_sim_first, _sim_rest] if steps > 1 else [_sim_first]:
 		m.set_shader_parameter(&"window_center", origin)
 		m.set_shader_parameter(&"dt", dt)
-	_sim_first.set_shader_parameter(&"shift", jump - Vector2i(0, moved))
+	_sim_first.set_shader_parameter(&"shift", jump - Vector2i(0, moved) if not _wipe else Vector2i(9999, 0))
+	_wipe = false
 	_sim_first.set_shader_parameter(&"body_count", count)
 	if count > 0:
 		_sim_first.set_shader_parameter(&"body_now", _u_now)
