@@ -36,8 +36,9 @@ uniform vec4 wave_b[MAX_WAVES];       // 强度
 void blit() {
 	vec2 uv = UV + scroll_uv;
 	vec4 state = texture(prev_state, uv);
-	vec2 edge = step(vec2(0.0), uv) * step(uv, vec2(1.0));
-	state *= edge.x * edge.y;
+	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+		state = vec4(0.0);             // 刚进窗口的地方还没有压痕
+	}
 
 	vec2 p = window_center + (UV - 0.5) * window_size;
 	vec2 bend = state.rg;

@@ -221,10 +221,13 @@ static func style_names() -> PackedStringArray:
 
 ## 立刻抹掉所有压痕。
 func clear_trails() -> void:
-	if _state:
-		_state.setup(_state.get_width(), _state.get_height(), DrawableTexture2D.DRAWABLE_FORMAT_RGBAH, Color(0, 0, 0, 1))
-		_scratch.setup(_state.get_width(), _state.get_height(), DrawableTexture2D.DRAWABLE_FORMAT_RGBAH, Color(0, 0, 0, 1))
-		_push_interaction_uniforms()
+	if _state == null or _sim == null:
+		return
+	# 把整个窗口滚到外面去，剩下的就是一片空白。重新建贴图的话，要上传好几兆数据，会卡一下
+	_sim.set_shader_parameter(&"scroll_uv", Vector2(2.0, 2.0))
+	_sim.set_shader_parameter(&"body_count", 0)
+	_sim.set_shader_parameter(&"wave_count", 0)
+	_state.blit_rect(Rect2i(Vector2i.ZERO, _state.get_size()), _scratch, Color.WHITE, 0, _sim)
 
 
 ## 还在贴合地形、生成草叶。
@@ -1126,7 +1129,9 @@ func _push_interaction_uniforms() -> void:
 	var window := Vector4(_win_center.x, _win_center.y, 1.0 / _win_size, 1.0 / _win_size)
 	for m: ShaderMaterial in [_material, ground_material]:
 		if m:
-			m.set_shader_parameter(&"interaction_map", _state)
+			# 设一次贴图，引擎就要把用这个材质的几百块草全部重新登记一遍。镜头走几米就会来到这里，所以没换就不要再设
+			if m.get_shader_parameter(&"interaction_map") != _state:
+				m.set_shader_parameter(&"interaction_map", _state)
 			m.set_shader_parameter(&"interaction_window", window)
 
 
