@@ -19,6 +19,8 @@ var _quality: OptionButton
 var _style: OptionButton
 var _sliders := {}
 var _choices := {}
+var _checks := {}
+var _slot_note: Label
 
 
 func _ready() -> void:
@@ -214,7 +216,30 @@ func add_checks(items: Dictionary) -> void:
 		c.add_theme_font_size_override("font_size", 13)
 		c.toggled.connect(func(on: bool) -> void: setting_changed.emit(id, 1.0 if on else 0.0))
 		row.add_child(c)
+		_checks[id] = c
 	_box.add_child(row)
+
+
+## 只更新显示，不当成用户操作。
+func set_check(id: StringName, on: bool) -> void:
+	_checks[id].set_pressed_no_signal(on)
+
+
+## 一排档位，后面跟着存、读两个按钮；下面一行写着选中的档位里有什么。
+func add_slots(names: PackedStringArray, selected: int) -> void:
+	add_choices(&"slot", names, selected, names.size())
+	var slots := _box.get_child(-1)
+	add_buttons({&"save": "存档", &"load": "读档"})
+	var row := _box.get_child(-1)
+	slots.reparent(row)
+	row.move_child(slots, 0)
+	(slots as Control).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_slot_note = _label("", 12, Color(1, 1, 1, 0.65))
+	_box.add_child(_slot_note)
+
+
+func set_slot_note(text: String) -> void:
+	_slot_note.text = text
 
 
 func add_buttons(items: Dictionary) -> void:

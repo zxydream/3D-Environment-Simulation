@@ -28,6 +28,7 @@
 [ext_resource type="Script" path="res://addons/fire_heat/campfire_3d.gd" id="25_camp"]
 [ext_resource type="Script" path="res://addons/ambient_sound/ambient_sound_3d.gd" id="26_sound"]
 [ext_resource type="Script" path="res://addons/wildlife/wildlife_3d.gd" id="27_wild"]
+[ext_resource type="Script" path="res://addons/world_save/world_save.gd" id="28_save"]
 
 [sub_resource type="Gradient" id="Gradient_woods"]
 offsets = PackedFloat32Array(0.06, 0.12, 0.3, 0.5)
@@ -106,7 +107,7 @@ height = 1.1
 radial_segments = 22
 rings = 6
 
-[node name="WeatherDemo" type="Node3D" unique_id=775340892 node_paths=PackedStringArray("sky", "river", "field", "forest", "heat", "campfire", "wildlife", "sound", "landscape", "ball", "camera", "hud", "drifters", "rocks")]
+[node name="WeatherDemo" type="Node3D" unique_id=775340892 node_paths=PackedStringArray("sky", "river", "field", "forest", "heat", "campfire", "wildlife", "sound", "save", "landscape", "ball", "camera", "hud", "drifters", "rocks") groups=["saveable"]]
 script = ExtResource("1_lyb76")
 sky = NodePath("SkyWeather3D")
 river = NodePath("River3D")
@@ -116,6 +117,7 @@ heat = NodePath("HeatField3D")
 campfire = NodePath("Campfire3D")
 wildlife = NodePath("Wildlife3D")
 sound = NodePath("AmbientSound3D")
+save = NodePath("WorldSave")
 landscape = NodePath("Landscape")
 ball = NodePath("Actors/PlayerBall")
 camera = NodePath("OrbitCamera")
@@ -340,13 +342,16 @@ script = ExtResource("27_wild")
 [node name="AmbientSound3D" type="Node" parent="."]
 script = ExtResource("26_sound")
 
+[node name="WorldSave" type="Node" parent="."]
+script = ExtResource("28_save")
+
 [node name="Splash" type="Node3D" parent="." unique_id=738272807 node_paths=PackedStringArray("river")]
 script = ExtResource("15_skw5v")
 river = NodePath("../River3D")
 
 [node name="Actors" type="Node3D" parent="." unique_id=230291898 groups=["weather_surface"]]
 
-[node name="PlayerBall" type="RigidBody3D" parent="Actors" unique_id=1478667177 node_paths=PackedStringArray("field") groups=["no_freeze"]]
+[node name="PlayerBall" type="RigidBody3D" parent="Actors" unique_id=1478667177 node_paths=PackedStringArray("field") groups=["no_freeze", "saveable"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.5, 0.9380622, 4.6)
 mass = 3.0
 continuous_cd = true
@@ -367,7 +372,7 @@ mesh = SubResource("SphereMesh_djw0m")
 [node name="GrassInteractor3D" type="Node3D" parent="Actors/PlayerBall" unique_id=474806448]
 script = ExtResource("18_jewec")
 
-[node name="Log1" type="RigidBody3D" parent="Actors" unique_id=1091130322]
+[node name="Log1" type="RigidBody3D" parent="Actors" unique_id=1091130322 groups=["saveable"]]
 transform = Transform3D(-3.836035e-08, -0.87758255, 0.47942555, 1, -4.371139e-08, 0, 2.0956357e-08, 0.47942555, 0.87758255, -13.695945, 0.28900406, -2.8123891)
 mass = 16.0
 angular_damp = 0.6
@@ -380,7 +385,7 @@ shape = SubResource("CylinderShape3D_bmcmd")
 material_override = SubResource("ShaderMaterial_ckrh8")
 mesh = SubResource("CylinderMesh_n1ipj")
 
-[node name="Log2" type="RigidBody3D" parent="Actors" unique_id=300345359]
+[node name="Log2" type="RigidBody3D" parent="Actors" unique_id=300345359 groups=["saveable"]]
 transform = Transform3D(-7.4295006e-09, -0.16996716, 0.98544973, 1, -4.371139e-08, 0, 4.3075374e-08, 0.98544973, 0.16996716, -2.8918233, 0.13990717, 0.09109834)
 mass = 9.0
 angular_damp = 0.6
@@ -393,7 +398,7 @@ shape = SubResource("CylinderShape3D_tnt80")
 material_override = SubResource("ShaderMaterial_j3v5v")
 mesh = SubResource("CylinderMesh_4lkyd")
 
-[node name="OrbitCamera" type="Camera3D" parent="." unique_id=2137022659 node_paths=PackedStringArray("target", "ground")]
+[node name="OrbitCamera" type="Camera3D" parent="." unique_id=2137022659 node_paths=PackedStringArray("target", "ground") groups=["saveable"]]
 physics_interpolation_mode = 2
 transform = Transform3D(0.40848744, -0.09112433, 0.9082039, 0, 0.9950041, 0.099833414, -0.9127639, -0.040780697, 0.4064467, 3.8574271, 2.536896, 7.4451265)
 current = true

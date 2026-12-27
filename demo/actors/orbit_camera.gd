@@ -92,6 +92,22 @@ func _process(delta: float) -> void:
 	_place()
 
 
+func save_state() -> Dictionary:
+	return {yaw = _yaw_now, pitch = _pitch_now, distance = _dist_now, focus = _focus}
+
+
+func load_state(from: Dictionary) -> void:
+	yaw = from.yaw
+	pitch = from.pitch
+	distance = from.distance
+	_yaw_now = yaw
+	_pitch_now = pitch
+	_dist_now = distance
+	_focus = from.focus
+	_idle = 0.0
+	_place()
+
+
 func _place() -> void:
 	var dir := Vector3(sin(_yaw_now) * cos(_pitch_now), sin(_pitch_now), cos(_yaw_now) * cos(_pitch_now))
 	var at := _focus + dir * _dist_now
