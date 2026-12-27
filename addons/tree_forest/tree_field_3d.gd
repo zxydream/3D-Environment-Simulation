@@ -35,6 +35,9 @@ const FADE := 0.14                 # 网格换成面片的过渡段，占距离�
 const CELL := 12.0                 # 近处的树按这么大的格子增减
 const BLOCK := 64.0                # 远景面片按这么大的块合并绘制
 const MAX_TREES := 200000
+## 近处每棵树的几个实例：0、1、2 是三级网格，另外两个是
+const SHADOW := 3                  # 只用来投影的最简网格
+const TWIGS := 4                   # 叶子落了才露出来的小枝，从 1 级开始画（0 级网格里本来就有）
 
 const LEAF_SHADERS := [preload("shaders/tree_leaves.gdshader"), preload("shaders/tree_leaves_toon.gdshader"), preload("shaders/tree_leaves_low_poly.gdshader")]
 const CARD_SHADERS := [preload("shaders/tree_impostor.gdshader"), preload("shaders/tree_impostor_toon.gdshader"), preload("shaders/tree_impostor_low_poly.gdshader")]
@@ -109,7 +112,7 @@ const NOISE := preload("textures/tree_noise.png")
 
 class Kind:
 	var species: TreeSpecies
-	var lods: Array[Array] = []        # [变体][级别] -> ArrayMesh
+	var lods: Array[Array] = []        # [变体][级别] -> ArrayMesh。会落叶的树多一个：露出来的小枝
 	var bark := ShaderMaterial.new()
 	var leaves := ShaderMaterial.new()
 	var card := ShaderMaterial.new()
@@ -119,7 +122,7 @@ class Kind:
 	var shots: Array[Resource] = []    # [深浅遮蔽, 法线, 按轮廓裁好的面片, 光枝]
 
 	func sheds() -> bool:
-		return not species.evergreen and species.leaf_clusters > 0
+		return species.sheds()
 
 
 var _kinds: Array[Kind] = []
@@ -154,6 +157,7 @@ var _heat_time := 0.0
 var _auto_scale := 1.0
 var _auto := Vector3.ZERO              # 累计：时间，GPU 毫秒，帧数
 var _season := {when = -1.0, autumn = 0.0, leaves = 1.0, spring = 0.0, bloom = 0.0, falling = 0.0, petals = 0.0}
+var _bare := false                     # 叶子掉了一些，要画露出来的小枝
 var _fall: LeafFall
 
 
@@ -648,7 +652,7 @@ func _build_kinds() -> void:
 				for w: WeakRef in _cache[key].meshes:
 					if w.get_ref():
 						job.meshes.append(w.get_ref())
-				if job.meshes.size() == TreeMeshBuilder.LODS:
+				if job.meshes.size() == _cache[key].meshes.size():
 					job.out = _cache[key]
 				else:
 					job.meshes.clear()
@@ -828,7 +832,7 @@ func _acquire(cell: Vector2i) -> void:
 		var kind := _kinds[_kind[i]]
 		var v := _variant[i] % kind.lods.size()
 		var xf := g * _local_transform(i)
-		for level in 4:      # 3 级网格 + 1 个只用来投影的最简网格
+		for level in kind.lods[v].size() + 1:
 			var key := Vector3i(_kind[i], v, level)
 			var free: Array = _pool.get(key, [])
 			var rid: RID
@@ -837,13 +841,21 @@ func _acquire(cell: Vector2i) -> void:
 			else:
 				rid = _make_instance(kind, v, level)
 			RenderingServer.instance_set_transform(rid, xf)
-			RenderingServer.instance_set_visible(rid, shown and (level < 3 or shadows))
+			RenderingServer.instance_set_visible(rid, shown and _shows(level))
 			out.append([key, rid])
 	_active[cell] = out
 
 
+## 这一类实例现在要不要画。
+func _shows(level: int) -> bool:
+	match level:
+		SHADOW: return shadows
+		TWIGS: return _bare
+	return true
+
+
 func _make_instance(kind: Kind, variant: int, level: int) -> RID:
-	var mesh: ArrayMesh = kind.lods[variant][mini(level, 2)]
+	var mesh: ArrayMesh = kind.lods[variant][[0, 1, 2, 2, 3][level]]
 	var rid := RenderingServer.instance_create2(mesh.get_rid(), get_world_3d().scenario)
 	RenderingServer.instance_set_surface_override_material(rid, 0, kind.bark.get_rid())
 	if mesh.get_surface_count() > 1:
@@ -854,15 +866,15 @@ func _make_instance(kind: Kind, variant: int, level: int) -> RID:
 	var wide := kind.reach + h * 0.08
 	RenderingServer.instance_set_custom_aabb(rid, AABB(Vector3(-wide, h - tall, -wide), Vector3(wide * 2.0, tall * 2.0 - h, wide * 2.0)))
 	RenderingServer.instance_geometry_set_cast_shadows_setting(rid,
-			RenderingServer.SHADOW_CASTING_SETTING_OFF if level < 3 else RenderingServer.SHADOW_CASTING_SETTING_SHADOWS_ONLY)
+			RenderingServer.SHADOW_CASTING_SETTING_SHADOWS_ONLY if level == SHADOW else RenderingServer.SHADOW_CASTING_SETTING_OFF)
 	RenderingServer.instance_attach_object_instance_id(rid, get_instance_id())
 	_apply_range(rid, level)
 	return rid
 
 
 func _apply_range(rid: RID, level: int) -> void:
-	var from := _cuts[level] if level < 3 else 0.0
-	var to := _cuts[level + 1] if level < 3 else _shadow_range()
+	var from := _cuts[level] if level < SHADOW else (0.0 if level == SHADOW else _cuts[1])
+	var to := _cuts[level + 1] if level < SHADOW else (_shadow_range() if level == SHADOW else _cuts[3])
 	RenderingServer.instance_geometry_set_visibility_range(rid, from, to, 0.0, 0.0, RenderingServer.VISIBILITY_RANGE_FADE_DISABLED)
 
 
@@ -951,7 +963,7 @@ func _update_visible() -> void:
 	var on := is_visible_in_tree()
 	for list: Array in _active.values():
 		for e: Array in list:
-			RenderingServer.instance_set_visible(e[1], on and (e[0].z < 3 or shadows))
+			RenderingServer.instance_set_visible(e[1], on and _shows(e[0].z))
 	for b in _blocks:
 		RenderingServer.instance_set_visible(b.rid, on)
 	for rid in _shades:
@@ -1094,6 +1106,13 @@ func _update_season(force := false) -> void:
 			m.set_shader_parameter(&"spring", _season.spring if sheds else 0.0)
 			m.set_shader_parameter(&"bloom", _season.bloom if sheds else 0.0)
 	_shade_material.set_shader_parameter(&"leaf_amount", _season.leaves)
+	if _bare != (_season.leaves < 1.0):
+		_bare = not _bare
+		var on := is_visible_in_tree()
+		for list: Array in _active.values():
+			for e: Array in list:
+				if e[0].z == TWIGS:
+					RenderingServer.instance_set_visible(e[1], on and _bare)
 	if _fall:
 		_fall.set_season(self, _season)
 

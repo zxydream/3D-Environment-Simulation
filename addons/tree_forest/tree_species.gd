@@ -64,7 +64,12 @@ enum Bark { ROUGH, BIRCH }
 
 ## 影响网格的参数；其余的只更新材质。
 func structure_key() -> Array:
-	return [variants, shape_seed, height, trunk_radius, gnarl, crown, crown_start, crown_radius, branches, branch_rise, twigs, leaf, leaf_clusters, cluster_size, bark]
+	return [variants, shape_seed, height, trunk_radius, gnarl, crown, crown_start, crown_radius, branches, branch_rise, twigs, leaf, leaf_clusters, cluster_size, bark, evergreen]
+
+
+## 冬天会不会掉光叶子。
+func sheds() -> bool:
+	return not evergreen and leaf_clusters > 0
 
 
 func _set_weight(v: float) -> void: weight = v; emit_changed()

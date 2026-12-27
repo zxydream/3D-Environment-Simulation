@@ -76,8 +76,8 @@ void vertex() {
 			a *= 1.0 - smoothstep(lod_distance.x, lod_distance.y, dist);
 			arm += cross(axis, arm) * a;
 		}
-		// 叶子被雨雪压低一点
-		world.y -= COLOR.g * (0.10 * wetness + 0.28 * snow_cover);
+		// 叶子被雨雪压低一点。光枝不会，否则就和连着它的小枝错开了
+		world.y -= COLOR.g * (0.10 * wetness + 0.28 * snow_cover) * own;
 #endif
 		world += arm;
 		vec3 n = normalize(mat3(MODEL_MATRIX) * NORMAL);
@@ -114,8 +114,9 @@ void fragment() {
 		float texel = max(length(fwidth(UV)) * 180.0, 0.5);      // 一个屏幕像素盖住几个贴图像素
 		float twig = 0.0;
 		if (!in_shadow && leaf < 0.40) {
-			// 贴图里存的是到枝条边缘的距离。比像素还细时加粗一点，远看才不会断成一截截
-			twig = sat(0.43 + ((textureLod(twig_map, UV, log2(max(texel, 1.0))).r - 0.36) * 20.0 + min(texel * 0.32, 2.0)) / texel);
+			// 贴图里存的是到枝条边缘的距离。比像素还细时加粗一点，远看才不会断成一截截。
+			// Compatibility 渲染器不做下面的边缘平滑，剔除的界线低 0.14，这里扣掉，粗细才一致
+			twig = sat((OUTPUT_IS_SRGB ? 0.29 : 0.43) + ((textureLod(twig_map, UV, log2(max(texel, 1.0))).r - 0.36) * 20.0 + min(texel * 0.32, 2.0)) / texel);
 		}
 		leafy = smoothstep(0.28, 0.36, leaf);
 		tex.a = max(leaf, twig);

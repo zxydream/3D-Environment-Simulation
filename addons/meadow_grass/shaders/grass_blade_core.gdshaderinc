@@ -109,8 +109,8 @@ varying vec4 v_s;      // 色调基值，亮纹，触碰强度，闪烁相位
 #endif
 
 varying vec4 v_a;      // 沿叶 t，跨叶 -1..1，冠层深度，法线朝上比例
-varying vec4 v_b;      // 单株色调 rgb，枯黄程度
-varying vec4 v_c;      // 叶宽方向（视图空间），类型标记
+varying vec4 v_b;      // 单株色调 rgb，枯黄程度（挂着落叶的草：落叶的颜色）
+varying vec4 v_c;      // 叶宽方向（视图空间），是什么：0 草叶，1 挂在草尖的落叶，-4 花和草穗
 varying float v_shade; // 远处代替投影的解析遮挡
 varying float v_snow;  // 草叶上的积雪
 varying vec2 v_fire;   // 烧焦的程度，火光
@@ -304,7 +304,8 @@ void vertex() {
 		// 变稀的同时变宽，保持覆盖率。加宽量按屏幕像素封顶：近处永远不会变成"阔叶"
 		float widen = base_widen / max(min(keep, 1.0), 0.05);
 		// 树下的落叶挂在草尖上：挑一些草叶，把上半截变宽、换成落叶的颜色
-		float caught = litter > 0.0 && type == 0 ? step(r2.z, sat(terrain.b - 1.0) * litter * 0.20) * smoothstep(0.45, 0.62, t) : 0.0;
+		float carries = litter > 0.0 && type == 0 ? step(r2.z, sat(terrain.b - 1.0) * litter * 0.20) : 0.0;
+		float caught = carries * smoothstep(0.45, 0.62, t);
 		if (type == 0) {
 			float thin = blade_width * 0.5 * mix(0.72, 1.3, r2.y) * mix(0.6, 1.0, sat(h_rel * 1.3));
 			float half_w = thin * widen;
@@ -341,7 +342,7 @@ void vertex() {
 				nrm = normalize(tangent * (type == 1 ? 0.25 : 1.0) + (side * off.x + nrm * off.y) / length(off) * 0.55);
 			}
 			v_a.y = 0.0;
-			v_c.w = 1.0;
+			v_c.w = -4.0;
 		}
 
 		// ---- 颜色 ----
@@ -394,10 +395,7 @@ void vertex() {
 		v_a.x = mix(t, 0.42 + 0.58 * t, max(far, 0.6 - 0.6 * crowd));
 		v_a.z = depth * (1.0 - 0.65 * press) * mix(1.0, 0.3, far) * mix(0.25, 1.0, crowd);
 		v_a.w = mix(0.28, 0.62, sat((seen - 2.0) / 14.0));
-		if (caught > 0.0) {
-			tint = mix(tint, mix(to_linear(litter_a, OUTPUT_IS_SRGB), to_linear(litter_b, OUTPUT_IS_SRGB), r1.x) * mix(0.7, 1.1, r1.y), caught);
-		}
-		v_b = vec4(tint, dry);
+		v_b = vec4(tint, carries > 0.0 ? r1.x : dry);
 		v_c.xyz = mat3(VIEW_MATRIX) * side;
 		VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
 		NORMAL = normalize(mat3(VIEW_MATRIX) * nrm);
@@ -406,6 +404,12 @@ void vertex() {
 		VERTEX = vec3(0.0, 0.0, 8.0);
 		NORMAL = vec3(0.0, 1.0, 0.0);
 	}
+}
+
+// 挂在草尖的落叶是什么颜色。在这里算，不能放在顶点上插值：远处的草叶比像素还细，
+// 多重采样会插到叶子外面去，颜色变成负数，画面上就是一个个黑点
+vec3 caught_leaf(float luck, bool is_srgb) {
+	return mix(to_linear(litter_a, is_srgb), to_linear(litter_b, is_srgb), sat(luck)) * mix(0.7, 1.1, fract(luck * 7.0));
 }
 
 #ifdef STYLIZED
@@ -424,7 +428,9 @@ void fragment() {
 
 	vec3 c;
 	if (v_c.w > 0.5) {
-		c = v_b.rgb;
+		c = caught_leaf(v_b.w, OUTPUT_IS_SRGB);
+	} else if (v_c.w < -2.0) {
+		c = max(v_b.rgb, vec3(0.0));
 	} else {
 		float v = stylized_tone(t, v_s.x, tone_gradient);
 		c = stylized_ramp(band_tone(v, color_steps, fwidth(v)), to_linear(color_root, OUTPUT_IS_SRGB), to_linear(color_mid, OUTPUT_IS_SRGB), to_linear(color_tip, OUTPUT_IS_SRGB)) * v_b.rgb;
@@ -438,7 +444,7 @@ void fragment() {
 	SPECULAR = 0.0;
 	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * translucency * smoothstep(0.1, 1.0, t) * (1.0 - snow);
 	if (glow + glow_touch > 0.0) {
-		float body = v_c.w > 0.5 ? step(0.99, t) : t * t * t;
+		float body = v_c.w > 0.5 || v_c.w < -2.0 ? step(0.99, t) : t * t * t;
 		vec3 e = to_linear(glow_color, OUTPUT_IS_SRGB) * (glow * body * (0.25 + v_s.w) + glow_touch * v_s.z * sqrt(v_s.z) * (0.12 + 0.88 * t));
 		EMISSION = from_linear(e, OUTPUT_IS_SRGB);
 	}
@@ -472,6 +478,7 @@ void fragment() {
 	float t = sat(v_a.x);
 	float across = clamp(v_a.y, -1.0, 1.0);
 	float depth = sat(v_a.z);
+	float dry = sat(v_b.w);
 	vec3 up = VIEW_MATRIX[1].xyz;
 
 	// 截面法线外翻 -> 平面条带看起来像有厚度的弧面；再向上融合，让整片草受光柔和
@@ -481,11 +488,13 @@ void fragment() {
 
 	vec3 c;
 	if (v_c.w > 0.5) {
-		c = v_b.rgb;
+		c = caught_leaf(v_b.w, OUTPUT_IS_SRGB);
+	} else if (v_c.w < -2.0) {
+		c = max(v_b.rgb, vec3(0.0));
 	} else {
 		c = mix(to_linear(color_root, OUTPUT_IS_SRGB), to_linear(color_mid, OUTPUT_IS_SRGB), smoothstep(0.0, 0.5, t));
 		c = mix(c, to_linear(color_tip, OUTPUT_IS_SRGB), smoothstep(0.42, 1.0, t));
-		c = mix(c, to_linear(color_dry, OUTPUT_IS_SRGB) * (0.45 + 0.55 * t), v_b.w) * v_b.rgb;
+		c = mix(c, to_linear(color_dry, OUTPUT_IS_SRGB) * (0.45 + 0.55 * t), dry) * max(v_b.rgb, vec3(0.0));
 		// 中脉与纵向叶脉，只在近处出现，避免远处噪点
 		float near_detail = sat(1.0 - fwidth(across) * 2.2);
 		float rib = 1.0 - smoothstep(0.0, 0.26, abs(across));
@@ -497,9 +506,9 @@ void fragment() {
 	c *= brightness * mix(vec3(1.0), vec3(0.70, 0.76, 0.66), wetness);
 	c = mix(c, vec3(0.022, 0.016, 0.011), sat(v_fire.x));
 	ALBEDO = from_linear(mix(c, vec3(0.80, 0.85, 0.93), snow), OUTPUT_IS_SRGB);
-	ROUGHNESS = mix(mix(mix(roughness, 0.26, wetness), 0.85, sat(depth + v_b.w * 0.5)), 0.9, snow);
+	ROUGHNESS = mix(mix(mix(roughness, 0.26, wetness), 0.85, sat(depth + dry * 0.5)), 0.9, snow);
 	SPECULAR = mix(specular, 0.55, wetness * (1.0 - snow));
-	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * translucency * (1.0 - 0.55 * sat(v_b.w)) * mix(1.0, 0.4, depth) * (1.0 - snow) * (1.0 - sat(v_fire.x));
+	BACKLIGHT = to_linear(translucency_color, OUTPUT_IS_SRGB) * translucency * (1.0 - 0.55 * dry) * mix(1.0, 0.4, depth) * (1.0 - snow) * (1.0 - sat(v_fire.x));
 	if (v_fire.y > 0.0) {
 		EMISSION = from_linear(vec3(1.9, 0.50, 0.06) * v_fire.y, OUTPUT_IS_SRGB);
 	}

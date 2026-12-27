@@ -18,16 +18,35 @@ void vertex() {
 	vec3 cam = MAIN_CAM_INV_VIEW_MATRIX[3].xyz;
 	float dist = distance(cam, origin + MODEL_MATRIX[1].xyz * tree_height * 0.5);
 	v_rnd = tree_random(origin);
-	float thin = IN_SHADOW_PASS ? 1.0 : 1.0 - smoothstep(lod_distance.x * 0.6, lod_distance.x * 0.97, dist) * step(0.5, CUSTOM0.w);
-	vec3 local = CUSTOM0.xyz + (VERTEX - CUSTOM0.xyz) * thin;
+	float foliage = tree_foliage(v_rnd, tree_bloom(v_rnd));
+	float bare = 1.0 - smoothstep(0.5, 0.9, foliage);
+	vec3 local = VERTEX;
+	float thin = 0.0;          // 细到只剩一两个像素宽的程度
+	if (bare > 0.0 || CUSTOM0.w > 0.5) {
+		vec3 spoke = VERTEX - CUSTOM0.xyz;
+		float pixel = 2.0 * (PROJECTION_MATRIX[3][3] > 0.5 ? 1.0 : dist) / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y * length(MODEL_MATRIX[1].xyz));
+		float across = max(length(spoke), 1e-4) / pixel;
+		thin = bare * (1.0 - smoothstep(0.5, 1.3, across));
+		if (CUSTOM0.w > 0.5) {
+			// 藏在树冠里的小枝：有叶子时越远越细，直到消失。叶子落了就一直画，连着枝头的细枝才不会悬在半空；
+			// 细于一个像素时加粗到一个像素，否则断成一截截
+			float hidden = CUSTOM0.w > 1.5 ? 0.0 : 1.0 - smoothstep(lod_distance.x * 0.6, lod_distance.x * 0.97, dist);
+			float shown = bare * (CUSTOM0.w > 1.5 ? step(lod_distance.y, dist) : 1.0);
+			local = CUSTOM0.xyz + spoke * max(hidden, shown * max(1.0, 0.5 / across));
+		}
+	}
 	vec3 world = (MODEL_MATRIX * vec4(local, 1.0)).xyz;
 	vec2 bend = trunk_bend(origin, v_rnd, TIME);
 	float h = max(CUSTOM0.y, 0.0) / tree_height;
 	world += vec3(bend.x, -dot(bend, bend) * 0.5 / tree_height, bend.y) * h * h;
 	world += limb_sway(COLOR.r, COLOR.g / 0.6, bend, TIME);
 	v_burn = burn_age(origin) - max(CUSTOM0.y, 0.0) / tree_height * 5.0;
-	v_data = vec4(mix(1.0, COLOR.b, 0.4 + 0.6 * tree_foliage(v_rnd, tree_bloom(v_rnd))), COLOR.a, 1.0 - smoothstep(12.0, 26.0, dist), 1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist));
+	v_data = vec4(mix(1.0, COLOR.b, 0.4 + 0.6 * foliage), COLOR.a, 1.0 - smoothstep(12.0, 26.0, dist), 1.0 - smoothstep(shadow_fade.x, shadow_fade.y, dist));
 	NORMAL = normalize(mat3(VIEW_MATRIX) * mat3(MODEL_MATRIX) * NORMAL);
+	if (thin > 0.0) {
+		// 只有一两个像素宽的枝条，亮面和暗面会轮流落进像素，看着像一节节的虚线。改成整根朝着镜头，明暗就均匀了
+		NORMAL = normalize(mix(NORMAL, normalize(vec3(0.0, 0.0, 1.0) + VIEW_MATRIX[1].xyz * 0.2), thin));
+	}
 	VERTEX = (VIEW_MATRIX * vec4(world, 1.0)).xyz;
 }
 
