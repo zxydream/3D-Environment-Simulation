@@ -98,6 +98,8 @@ grass.get_blade_height()                           # 此刻草有多高（米）
 create_tween().tween_property(grass.wind, "strength", 1.2, 3.0)
 ```
 
+**存档**：草地几乎没有要存的。有 World Save 插件时，读档会抹掉旧的压痕，压在草上的物体立刻压平脚下的草。烧掉的草由 Fire Heat 插件存。用自己的存档系统时，读档后调用一次 `grass.load_state({})`。
+
 ## 主要参数
 
 **GrassField3D**

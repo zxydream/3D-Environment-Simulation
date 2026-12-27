@@ -237,6 +237,7 @@ var _covering := false
 var _cover_check := 0.0
 var _heat := {}                             # 热力图，见 HeatField3D
 var _movers := {}                           # 会动的物体上的积雪：MeshInstance3D -> {turn, cap, amount, sent}
+var _caps := {}                             # 读档时带来的积雪：路径 -> [朝哪一面, 多少]
 
 
 ## 立刻重算整个天空，不等分帧更新。剧情里突然跳到另一个时间或天气时用。
@@ -377,6 +378,67 @@ func set_surface(wet: float, snow := 0.0) -> void:
 	snow_cover = clampf(snow, 0.0, 1.0)
 
 
+## 交出会随时间变化的状态：时刻、日期、天气（正在过渡也算）、地面的干湿和积雪、云飘到了哪里。
+## 场景里设好的东西不在内，例如画质、风格、一天有多长。
+## 场景里有存档插件（WorldSave）时会自动用上，也可以放进你自己的存档。
+func save_state() -> Dictionary:
+	var caps := {}
+	for mesh: Variant in _movers:
+		if is_instance_valid(mesh) and mesh.is_inside_tree():
+			caps[str(get_path_to(mesh))] = [_movers[mesh].cap, _movers[mesh].amount]
+	var known := PRESETS.find(_to)      # 自带的天气记编号就够了，自定义的记下全部数值
+	return {
+		time = time_of_day, day = day_of_year, moon = moon_phase, wind_direction = wind_direction,
+		weather = weather, to = known if known >= 0 else _to.get_values(), from = _from.get_values() if _progress < 1.0 else {},
+		progress = _progress, seconds = _seconds, until_change = _until_change, next_strike = _next_strike,
+		wetness = wetness, puddles = puddles, snow_cover = snow_cover, temperature = temperature, caps = caps,
+		travel = _travel, evolve = _evolve, clock = _clock, bow = _bow, sun_seen = _sun_seen,
+	}
+
+
+## 恢复 save_state() 交出的状态，立刻到位，不过渡。
+func load_state(from: Dictionary) -> void:
+	time_of_day = from.get("time", time_of_day)
+	day_of_year = from.get("day", day_of_year)
+	moon_phase = from.get("moon", moon_phase)
+	wind_direction = from.get("wind_direction", wind_direction)
+	weather = from.get("weather", weather)
+	var to: Variant = from.get("to", clampi(weather, 0, PRESETS.size() - 1))
+	_to = WeatherPreset.make(to) if to is Dictionary else PRESETS[to]
+	_from = WeatherPreset.make(from.get("from", {}))
+	_progress = from.get("progress", 1.0)
+	_seconds = maxf(from.get("seconds", transition_time), 0.01)
+	state.blend(_from, _to, _progress)
+	_until_change = from.get("until_change", _until_change)
+	_next_strike = from.get("next_strike", _next_strike)
+	wetness = from.get("wetness", 0.0)
+	puddles = from.get("puddles", 0.0)
+	snow_cover = from.get("snow_cover", 0.0)
+	_travel = from.get("travel", _travel)
+	_evolve = from.get("evolve", _evolve)
+	_clock = from.get("clock", _clock)
+	_bow = from.get("bow", 0.0)
+	_sun_seen = from.get("sun_seen", 1.0)
+	_sun_check = 0.0
+	_thunder.clear()
+	_update_sun()
+	temperature = from.get("temperature", _air_temperature())
+	_tell_listeners()
+	_movers.clear()
+	_caps = from.get("caps", {})
+	_catch_up.call_deferred()
+
+
+## 读档的后半步：等镜头和物体都回到原位，再在这一帧画出来之前重画云，并把雪贴回物体上原来的那一面。
+func _catch_up() -> void:
+	refresh()
+	if not ProjectSettings.get_setting("physics/3d/run_on_separate_thread", false):      # 开了这一项，就只有物理帧里能发射线
+		_probe_ground(true)
+	_cover_check = 0.0
+	_process(0.0)      # 雨雪、灯光也立刻跟上。游戏暂停着的时候，_process 不会自己执行
+	_caps = {}
+
+
 func get_statistics() -> Dictionary:
 	return {map = TIERS[quality].map, tile = _tile, sun = rad_to_deg(asin(_sun_dir.y)), light = _light.light_energy if _light else 0.0}
 
@@ -397,6 +459,7 @@ func _notification(what: int) -> void:
 			temperature = _air_temperature()
 			add_to_group(&"heat_listener")
 			add_to_group(&"weather_source")
+			add_to_group(&"saveable")
 			set_process(true)
 		NOTIFICATION_ENTER_TREE:
 			_apply_shadow_map_size()
@@ -495,11 +558,16 @@ func _prepare_effects() -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if not collide or _drops == null or (state.rain <= 0.0 and state.snow <= 0.0 and not _covering) or Engine.is_editor_hint():
+	_probe_ground(false)
+
+
+## 看看镜头周围的地面和屋顶有多高。all = false 时每次只看一小部分。
+func _probe_ground(all: bool) -> void:
+	if not collide or not _can_draw or _drops == null or (state.rain <= 0.0 and state.snow <= 0.0 and not _is_covered()) or Engine.is_editor_hint():
 		return
 	var cam := get_viewport().get_camera_3d()
 	if cam:
-		_drops.probe.update(get_world_3d().direct_space_state, cam.global_position, collide_layers, get_tree().get_nodes_in_group(&"water_surface"))
+		_drops.probe.update(get_world_3d().direct_space_state, cam.global_position, collide_layers, get_tree().get_nodes_in_group(&"water_surface"), all)
 
 
 # ------------------------------------------------------------------ 搭建
@@ -1013,11 +1081,16 @@ func _tell_listeners() -> void:
 		get_tree().call_group(&"weather_listener", &"_on_weather", now)
 
 
+## 物体上有没有雨水或积雪。
+func _is_covered() -> bool:
+	return wetness > 0.01 or snow_cover > 0.005
+
+
 ## weather_surface 组里的物体（以及它们的子节点）会被打湿、积雪，用的是 Material Overlay，不碰原来的材质。
 func _update_cover(delta: float) -> void:
 	if Engine.is_editor_hint() or not _can_draw:
 		return    # 编辑器里不挂，免得被存进场景文件
-	var on := wetness > 0.01 or snow_cover > 0.005
+	var on := _is_covered()
 	_cover_check -= delta
 	if on != _covering or (on and _cover_check <= 0.0):
 		_cover_check = 1.0      # 后来才加进组里的物体，一秒内也会蒙上
@@ -1076,7 +1149,8 @@ func _track_snow(mesh: GeometryInstance3D) -> void:
 	while up and not (up is RigidBody3D or up is CharacterBody3D or up is AnimatableBody3D):
 		up = up.get_parent()
 	if up:
-		_movers[mesh] = {turn = mesh.global_basis.orthonormalized(), cap = Vector3.UP, amount = 1.0, sent = Vector4.ZERO}
+		var kept: Array = _caps.get(str(get_path_to(mesh)), [Vector3.UP, 1.0])
+		_movers[mesh] = {turn = mesh.global_basis.orthonormalized(), cap = kept[0], amount = kept[1], sent = Vector4.ZERO}
 
 
 func _cover_surfaces(on: bool) -> void:

@@ -63,7 +63,7 @@ func _on_weather(w: Dictionary) -> void:
 var sky: SkyWeather3D = $SkyWeather3D
 
 sky.weather = SkyWeather3D.Weather.STORM       # 平滑过渡过去
-sky.jump_to(SkyWeather3D.Weather.SNOW)         # 立刻变成，积雪也直接到位。读档、切场景时用
+sky.jump_to(SkyWeather3D.Weather.SNOW)         # 立刻变成，积雪也直接到位。切场景、跳过时间时用
 sky.set_preset(preload("res://my_weather.tres"), 20.0)    # 用 20 秒变成自己的天气
 sky.time_of_day = 18.5                         # 傍晚六点半
 sky.day_length = 20.0                          # 游戏里的一天 = 现实 20 分钟。0 = 时间不走
@@ -89,6 +89,8 @@ sky.thundered.connect(func(distance: float) -> void:
 ```
 
 雨声的音量可以在 `_on_weather()` 里跟着 `w.rain` 走。
+
+**存档**：有 World Save 插件时自动存取。用自己的存档系统时，`sky.save_state()` 交出一份字典，`sky.load_state(字典)` 立刻恢复，包括日期、时刻、天气（正在过渡也算）、地面的干湿和积雪、云飘到了哪里。画质、风格这些设置不在内。
 
 **光敏安全**：给玩家留一个调低 `lightning_brightness` 的选项，0 = 没有闪光。
 
