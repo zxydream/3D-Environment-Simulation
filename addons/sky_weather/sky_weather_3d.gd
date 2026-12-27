@@ -254,6 +254,9 @@ func refresh() -> void:
 	_map_travel[1] = _map_travel[0]
 	_sky_mat.set_shader_parameter(&"cloud_before", _maps[0])
 	_push_frame()     # 引擎马上要用这些数据重算天空反射
+	# 天空反射、环境光、雾的颜色平时由引擎分十来帧慢慢重算。这里等不了：把材质摘下再装上，它就会在下一帧一次算完
+	RenderingServer.sky_set_material(_sky.get_rid(), RID())
+	RenderingServer.sky_set_material(_sky.get_rid(), _sky_mat.get_rid())
 
 
 ## 让天气在 seconds 秒内变成 preset。
@@ -651,6 +654,8 @@ func _link_nodes() -> void:
 		add_child(_light, false, INTERNAL_MODE_BACK)
 	# 天空由着色器自己画，灯光不参与，亮度变化时才不会触发反射重算
 	_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	# 方向每帧都由这里直接给，再插值的话，跳时间、打闪的那一刻影子会先从旧方向扫过来
+	_light.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	if world_environment:
 		if _world and _world != world_environment and _world.get_parent() == self:
 			_world.queue_free()
