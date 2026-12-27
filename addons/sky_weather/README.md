@@ -92,6 +92,15 @@ sky.thundered.connect(func(distance: float) -> void:
 
 **存档**：有 World Save 插件时自动存取。用自己的存档系统时，`sky.save_state()` 交出一份字典，`sky.load_state(字典)` 立刻恢复，包括日期、时刻、天气（正在过渡也算）、地面的干湿和积雪、云飘到了哪里。画质、风格这些设置不在内。
 
+恢复的那一帧要重画整张云图，会比平时长一截。不想有这一下，就提前把云画好（World Save 插件会自动这样做）：
+
+```gdscript
+sky.prepare_state(saved)                  # 分十几帧画，眼前的天空不变，暂停着也会画
+while sky.is_building():
+	await get_tree().process_frame
+sky.load_state(saved)
+```
+
 **光敏安全**：给玩家留一个调低 `lightning_brightness` 的选项，0 = 没有闪光。
 
 ## 主要参数

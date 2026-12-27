@@ -82,6 +82,16 @@ func load_state(from: Dictionary) -> void:
 
 道具自己也有状态要存（宝箱开没开、火把还剩多少），就让它也加入 `saveable` 组。上面的代码照原来的名字生成它们，它们各自的状态会接着恢复。
 
+**恢复起来很费时间的东西**，比如要重新生成一大片地形，可以提前分几帧做好，恢复的那一帧就不会卡。再写两个函数，WorldSave 会先调用第一个，等第二个返回 `false`，再调用 `load_state()`：
+
+```gdscript
+func prepare_state(from: Dictionary) -> void:      # 拿到的是同一份状态。分几帧慢慢做，眼前的东西先不要动
+	_next = await _build_slowly(from.seed)
+
+func is_building() -> bool:
+	return _busy
+```
+
 ## 常用代码
 
 ```gdscript
@@ -108,14 +118,17 @@ await save.delete_save("1")
 
 # 检查点：只记在内存里，不写文件。同一份可以反复用
 var checkpoint := save.capture()
+await save.prepare(checkpoint)      # 先用十几帧把云画好，下一行就不会卡。着急的话可以省掉这一行
 save.apply(checkpoint)
 ```
+
+**从调用到恢复，要等十几到二十来帧**：先在后台读文件，再把那一刻的天空提前画好，然后在同一帧里全部恢复。这期间眼前的画面照常动，不想让它动就先暂停游戏，暂停着也能读。
 
 **从主菜单读档**：菜单的场景里也放一个 WorldSave，直接 `load_game("1")`。它会先换到存档所属的场景，等草木和河面都生成好，再一次恢复。
 
 **全游戏共用一个**：把 `world_save.gd` 加进项目设置的 **全局 → 自动加载**，名字换一个，例如 `Saves`。叫 `WorldSave` 会和类名冲突。
 
-**已经有自己的存档系统**：不用 WorldSave 也行。上面表格里的插件都有 `save_state()` 和 `load_state()`，交出来的是普通的字典，放进你自己的存档就好。调用 `load_state()` 之前要等 `is_building()` 变成 `false`（树林、河流、草地有这个函数）。
+**已经有自己的存档系统**：不用 WorldSave 也行。上面表格里的插件都有 `save_state()` 和 `load_state()`，交出来的是普通的字典，放进你自己的存档就好。调用 `load_state()` 之前要等 `is_building()` 变成 `false`（树林、河流、草地有这个函数）。天空还有一个 `prepare_state()`，提前调用它，等 `is_building()` 变成 `false` 再恢复，那一帧就不会卡。
 
 ## 参数
 

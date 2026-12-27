@@ -6,12 +6,13 @@ extends Node
 ##
 ## [b]为什么不卡[/b][br]
 ## · 存档的那一帧只收集状态，大块的数据只记一个引用；编码、压缩、写盘都在单独的线程里[br]
-## · 读档也在线程里读盘、解压、校验，都准备好了才在同一帧里一起恢复，不会看到东西一样一样地跳[br]
+## · 读档也在线程里读盘、解压、校验；最费时间的云图提前分十几帧画好；都准备好了才在同一帧里一起恢复，不会看到东西一样一样地跳[br]
 ## · 平时什么都不做，连 _process 都是关着的
 ##
 ## [b]自己的节点怎么存[/b][br]
 ## · 只要位置：加入 saveable 组就行，刚体的速度也会存[br]
-## · 还有别的：再写两个函数，save_state() -> Dictionary 和 load_state(state: Dictionary)
+## · 还有别的：再写两个函数，save_state() -> Dictionary 和 load_state(state: Dictionary)[br]
+## · 恢复起来很费时间：把能提前做的放进 prepare_state(state: Dictionary)，做完以前让 is_building() 返回 true
 
 ## 马上要存了。可以往 note 里写些东西（章节名、游戏里的时间……），以后从 [method list_saves] 原样拿到。
 signal saving(note: Dictionary)
@@ -101,7 +102,7 @@ func load_game(slot := "1") -> Error:
 			push_warning("存档属于另一个场景 %s，请先换过去再读。" % data.scene)
 			error = ERR_UNAVAILABLE
 	elif error == OK:
-		await _restore(data.states)
+		error = await _restore(data.states)
 	_loading = false
 	loaded.emit(slot, error)
 	return error
@@ -127,7 +128,7 @@ func delete_save(slot := "1") -> Error:
 
 
 ## 只读文件，不改动世界：{error, time, scene, note, version, states}。
-## 想自己做载入画面、自己换场景时，用它和 [method apply]。
+## 想自己做载入画面、自己换场景时，用它、[method prepare] 和 [method apply]。
 func read(slot := "1") -> Dictionary:
 	return await _run(_read.bind(_path_of(slot), true))
 
@@ -154,6 +155,16 @@ func capture() -> Dictionary:
 					state[id] = node.get(id)
 		out[key] = state.duplicate(true)      # 之后线程会读它，不能和节点共用
 	return out
+
+
+## 等草木、河面都生成完，再把恢复时最费时间的部分分成十几帧提前做好。这期间眼前的画面不变，游戏照常进行。
+## 做完接着调用 [method apply]，那一帧就不会卡。[method load_game] 已经包含了这一步。
+func prepare(states: Dictionary) -> void:
+	await _all_built()
+	for node in get_tree().get_nodes_in_group(GROUP) if is_inside_tree() else []:
+		if node.has_method(&"prepare_state") and states.has(_key_of(node)):
+			node.prepare_state(states[_key_of(node)].duplicate(true))
+	await _all_built()
 
 
 ## 把 [method capture] 收集到的状态还给各个节点，立刻生效。同一份可以反复用，适合做不写文件的检查点。
@@ -205,19 +216,27 @@ func _give_back(node: Node, state: Dictionary, moving: Dictionary) -> void:
 
 func _set_moving(moving: Dictionary) -> void:
 	for node: Variant in moving:
-		if not is_instance_valid(node) or node is RigidBody3D and node.freeze:
+		if not is_instance_valid(node):
 			continue
+		var frozen: bool = node is RigidBody3D and node.freeze      # 冻住的刚体不会动。给它速度的话，引擎会把它的表面当成传送带
 		for id in MOTION:
 			if moving[node].has(id):
-				node.set(id, moving[node][id])
+				node.set(id, Vector3.ZERO if frozen and id != &"sleeping" else moving[node][id])
 
 
-func _restore(states: Dictionary) -> void:
-	var until := Time.get_ticks_msec() + PATIENCE * 1000.0
-	while Time.get_ticks_msec() < until and get_tree().get_nodes_in_group(GROUP).any(func(n: Node) -> bool: return n.has_method(&"is_building") and n.is_building()):
-		await get_tree().process_frame
+func _restore(states: Dictionary) -> Error:
+	await prepare(states)
+	if not is_inside_tree():      # 这期间场景已经换掉了
+		return ERR_UNCONFIGURED
 	apply(states)
 	await get_tree().process_frame
+	return OK
+
+
+func _all_built() -> void:
+	var until := Time.get_ticks_msec() + PATIENCE * 1000.0
+	while is_inside_tree() and Time.get_ticks_msec() < until and get_tree().get_nodes_in_group(GROUP).any(func(n: Node) -> bool: return n.has_method(&"is_building") and n.is_building()):
+		await get_tree().process_frame
 
 
 func _process(delta: float) -> void:
@@ -246,9 +265,9 @@ func _arrive() -> void:
 		return
 	_loading = true
 	_arriving = {}
-	await _restore(from.states)
+	var error := await _restore(from.states)
 	_loading = false
-	loaded.emit(from.slot, OK)
+	loaded.emit(from.slot, error)
 
 
 func _init() -> void:
