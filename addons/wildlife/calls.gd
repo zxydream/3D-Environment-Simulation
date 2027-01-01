@@ -73,7 +73,9 @@ class Voice:
 	var bird := -1                    # 是哪一只看得见的小鸟在叫
 	var tune := 0                     # 唱哪一首
 	var pitch := 1.0
+	var insect := false               # 音量归虫鸣管，还是归鸟鸣管
 	var gain := 1.0
+	var loud := 1.0                   # 这一句多响
 	var level := 0.0                  # 渐强渐弱用，0–1
 	var left := 0.0                   # 还在这里待几秒
 	var wait := 0.0                   # 几秒以后才作声：两句之间，或者有东西走近了
@@ -209,7 +211,7 @@ func alarm(at: Vector3) -> void:
 	var v := _take(true)
 	if v:
 		_begin(v, "flush", at)
-		_sing(v)
+		_sing(v, _host.bird_calls)
 
 
 ## 刚才几秒里听得到的种类。季节忽然变了，不合时宜的马上不算。
@@ -252,6 +254,9 @@ func think(gap: float) -> void:
 	# 每次看三种，到时候了就再添一只
 	for i in 3:
 		var kind: String = _kinds[(_turn * 3 + i) % _kinds.size()]
+		if _volume_of(kind) <= 0.0:
+			_next[kind] = 0.0         # 音量一打开，马上就有
+			continue
 		var level := _level_of(kind)
 		if level < 0.04 or not _has_room(kind, level):
 			continue
@@ -294,7 +299,7 @@ func _has_room(kind: String, level: float) -> bool:
 	for v in _voices:
 		same += int(v.kind == kind)
 		choir += int(v.kind != "" and v.manner.at == Place.TREE and v.manner.has("rest"))
-	if same >= _quota(kind) or _volume_of(kind) <= 0.0:
+	if same >= _quota(kind):
 		return false
 	return choir < ceili(_choir * level - 0.05) if m.at == Place.TREE and m.has("rest") and not m.has("far") else true
 
@@ -341,12 +346,13 @@ func _begin(v: Voice, kind: String, at: Vector3) -> void:
 	v.bird = -1
 	v.tune = 0
 	v.pitch = clampf(randfn(1.0, 0.03), 0.93, 1.07)
+	v.insect = kind in INSECTS
 	v.gain = db_to_linear(m.loud + randf_range(-3.0, 1.0))
+	v.loud = v.gain
 	v.level = 1.0 if m.has("rest") else 0.0
 	v.left = randf_range(m.stay.x, m.stay.y)
 	v.wait = randf_range(0.0, 1.2)
 	v.player.unit_size = m.near
-	v.player.max_db = m.loud + 3.0 + linear_to_db(maxf(_volume_of(kind), 0.01))      # 凑得再近也不会震耳朵
 	v.player.global_position = at
 
 
@@ -379,14 +385,17 @@ func _find(kind: String, m: Dictionary) -> Vector3:
 func _attend(v: Voice, gap: float) -> void:
 	var m := v.manner
 	var sounding := v.player.playing
+	var volume := _host.insect_calls if v.insect else _host.bird_calls
+	if volume <= 0.0 or m.at == Place.ONCE and not sounding:
+		_release(v)
+		return
 	if m.at == Place.ONCE:
-		if not sounding:
-			_release(v)
+		_set_loudness(v, volume)
 		return
 	v.left -= gap
 	if not sounding or not m.has("rest"):      # 唱完一句才开始歇
 		v.wait -= gap
-	var leaving := v.left <= 0.0 or _volume_of(v.kind) <= 0.0
+	var leaving := v.left <= 0.0
 	if m.at == Place.FLYER:
 		v.at = _sky[v.kind].voice_at()
 		if v.at.is_finite():
@@ -398,22 +407,29 @@ func _attend(v: Voice, gap: float) -> void:
 		if m.at != Place.ABOVE and _is_disturbed(v.at):
 			v.wait = randf_range(4.0, 10.0)
 	if not m.has("rest"):
-		_hold(v, leaving, gap)
+		_hold(v, leaving, volume, gap)
 	elif sounding:
 		# 唱到一半：打雷、飞走了、季节忽然变了，才会半截停下
 		if _hush > 0.0 or leaving and (_rush > 0.0 or v.bird >= 0):
 			v.level -= gap * 4.0
-			v.player.volume_linear = v.gain * maxf(v.level, 0.0) * _volume_of(v.kind)
-			if v.level <= 0.0:
-				_release(v)
+		if v.level > 0.0:
+			_set_loudness(v, volume)
+		else:
+			_release(v)
 	elif leaving:
 		_release(v)
 	elif v.wait <= 0.0 and _hush <= 0.0:
-		_sing(v)
+		_sing(v, volume)
+
+
+## 定这一处现在多响。正响着的每 0.1 秒定一次，拖音量滑杆马上就听得出来。
+func _set_loudness(v: Voice, volume: float) -> void:
+	v.player.volume_linear = v.loud * v.level * v.level * volume
+	v.player.max_db = v.manner.loud + 3.0 + linear_to_db(volume)      # 凑得再近也不会震耳朵
 
 
 ## 唱一句。
-func _sing(v: Voice) -> void:
+func _sing(v: Voice, volume: float) -> void:
 	var m := v.manner
 	var list: Array = _sounds[v.kind]
 	if m.has("call") and randf() > Calendar.within(_season, Calendar.CALL_SEASONS[v.kind]):
@@ -424,14 +440,16 @@ func _sing(v: Voice) -> void:
 	if v.player.stream != stream:
 		v.player.stream = stream
 	v.player.pitch_scale = v.pitch * randf_range(0.99, 1.01)
-	v.player.volume_linear = v.gain * randf_range(0.8, 1.0) * _volume_of(v.kind)
+	v.loud = v.gain * randf_range(0.8, 1.0)
+	v.level = 1.0
+	_set_loudness(v, volume)
 	v.player.play()
 	v.wait = randf_range(m.rest.x, m.rest.y)
 	_heard[v.kind] = _now
 
 
 ## 一直叫着的：慢慢响起来，慢慢停下；有东西走近，忽然就不作声了。
-func _hold(v: Voice, leaving: bool, gap: float) -> void:
+func _hold(v: Voice, leaving: bool, volume: float, gap: float) -> void:
 	var quiet := leaving or v.wait > 0.0 or _hush > 0.0
 	v.level = move_toward(v.level, 0.0 if quiet else 1.0, gap * (4.0 if _rush > 0.0 or quiet and not leaving else 0.7))
 	if v.level <= 0.0:
@@ -440,8 +458,8 @@ func _hold(v: Voice, leaving: bool, gap: float) -> void:
 		elif v.player.playing:
 			v.player.stop()
 		return
-	v.player.volume_linear = v.gain * v.level * v.level * _volume_of(v.kind)
-	if v.kind in INSECTS:
+	_set_loudness(v, volume)
+	if v.insect:
 		v.player.pitch_scale = v.pitch * lerpf(0.84, 1.08, smoothstep(8.0, 30.0, _warmth))      # 天凉了叫得慢，音也低
 	if not v.player.playing:
 		var stream: AudioStream = _sounds[v.kind][v.tune % _sounds[v.kind].size()]
