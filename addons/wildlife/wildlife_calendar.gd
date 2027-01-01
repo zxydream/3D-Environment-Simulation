@@ -22,7 +22,7 @@ const CALLERS := {
 	blackbird = "乌鸫", lark = "云雀", cuckoo = "布谷鸟", owl = "猫头鹰",
 	cicada = "知了", late_cicada = "寒蝉", cricket = "蟋蟀", katydid = "纺织娘", guoguo = "蝈蝈", grasshopper = "蝗虫",
 }
-## 在什么季节叫，写法和 SEASONS 一样。冬天只剩麻雀、知更鸟、寒鸦和猫头鹰，一只虫都不叫。
+## 在什么季节叫，写法和 SEASONS 一样。冬天只有几种鸟还在叫，一只虫都没有。
 const CALL_SEASONS := {
 	tit = [-0.35, 0.05, 1.10, 1.45],           # 2 月开唱，7 月中歇下；别的时候只偶尔叫一两声
 	robin = [-0.70, -0.10, 1.05, 1.40],        # 秋天还会再唱一季，见 singing()
