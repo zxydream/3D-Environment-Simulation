@@ -188,7 +188,9 @@ var _rain_drift := 0.0
 var _ice := 0.0                      # 0 没有冰，1 整条封冻，ICE_MAX 冰最厚
 var _ice_sent := 0.0
 var _ice_body: StaticBody3D          # 封冻以后的冰面。水里的东西冻在冰里
+var _ice_level := 0.0                # 封冻那一刻的水位，冰面的碰撞体就在这个高度
 var _held: Array[RigidBody3D] = []
+var _restoring := {}                 # 读到的冰，等河面建好、物体都回到原位再铺
 var _heat := {}                      # 热力图，见 HeatField3D
 
 # 动画
@@ -210,6 +212,7 @@ var _carry := 0.0                    # 水流带走的、还不足一格的距�
 var _follow_wait := 0
 var _awake := 0.0
 var _touch_on := false
+var _wipe := false                   # 下一步先把以前的涟漪清掉
 var _drops: Array[Vector4] = []
 var _area: Area3D
 var _bodies := {}                    # 水里的物体 -> 记录
@@ -323,6 +326,38 @@ func is_frozen() -> bool:
 	return _ice_body != null
 
 
+## 还在探测河床、生成河面。
+func is_building() -> bool:
+	return _pending != 0 or _building
+
+
+## 交出会变化的状态：冰结到哪一步、冻住了谁、水流到了哪里。水位、水色跟着天气走，不必存。
+func save_state() -> Dictionary:
+	var held := PackedStringArray()
+	for body in _held:
+		if is_instance_valid(body) and body.is_inside_tree():
+			held.append(str(get_path_to(body)))
+	return {
+		ice = _ice, solid = _ice_body != null, ice_level = _ice_level, held = held,
+		drift = _drift, cycle = _cycle, phase = _phase, rain_drift = _rain_drift,
+	}
+
+
+## 恢复 save_state() 交出的状态，立刻到位。
+func load_state(from: Dictionary) -> void:
+	_drift = from.get("drift", _drift)
+	_cycle = from.get("cycle", _cycle)
+	_phase = from.get("phase", _phase)
+	_rain_drift = from.get("rain_drift", _rain_drift)
+	_ice = clampf(from.get("ice", 0.0), 0.0, ICE_MAX)
+	_ice_sent = _ice
+	if _material:
+		_set_param(&"ice", _ice)
+		_advance(0.0)
+	_restoring = {solid = from.get("solid", _ice >= ICE_WALK), level = from.get("ice_level", _level), held = from.get("held", PackedStringArray())}
+	_restore_ice.call_deferred()
+
+
 ## 供草地插件调用：水里不长草。
 func blocks_grass_at(world_position: Vector3) -> bool:
 	var at := locate(world_position)
@@ -370,6 +405,7 @@ func _notification(what: int) -> void:
 			add_to_group(&"water_surface")
 			add_to_group(&"sound_source")
 			add_to_group(&"heat_listener")
+			add_to_group(&"saveable")
 			_get_look()
 			rebuild()
 		NOTIFICATION_EXIT_WORLD, NOTIFICATION_PREDELETE:
@@ -453,6 +489,7 @@ func _flush() -> void:
 		_build_ripples()
 	_build_area()
 	_building = false
+	_restore_ice()
 	get_tree().call_group(&"grass_field", &"on_blocker_changed", self, _changed_at)
 	rebuilt.emit()
 	if _pending:
@@ -1008,26 +1045,26 @@ func _apply_ice() -> void:
 		_set_solid(false)
 
 
-## 冰面的碰撞体：沿河道铺一条带子，只在封冻时存在。
 func _set_solid(on: bool) -> void:
 	if on == (_ice_body != null) or (on and (_building or not _ensure_rows())):
 		return
-	if not on:
-		_ice_body.queue_free()
-		_ice_body = null
-		for body in _held:
-			if is_instance_valid(body):
-				body.freeze = false
-				body.sleeping = false
-		_held.clear()
-		frozen_changed.emit(false)
-		return
+	if on:
+		_lay_ice(_level)
+		_catch_bodies()
+	else:
+		_break_ice()
+	frozen_changed.emit(on)
+
+
+## 冰面的碰撞体：沿河道铺一条带子，只在封冻时存在。
+func _lay_ice(level: float) -> void:
+	_ice_level = level
 	var faces := PackedVector3Array()
 	var count := maxi(ceili(_length / 1.0), 2)
 	var last: Array[Vector3] = []
 	for i in count + 1:
 		var s := _length * i / count
-		var c := _sample(_pos, s) + Vector3.UP * _level
+		var c := _sample(_pos, s) + Vector3.UP * level
 		var side := _sample(_side, s).normalized() * _value(_ext, s)
 		var now: Array[Vector3] = [c - side, c + side]
 		if last:
@@ -1045,7 +1082,11 @@ func _set_solid(on: bool) -> void:
 	_ice_body.physics_material_override.friction = 0.08
 	_ice_body.add_to_group(&"no_grass")
 	_ice_body.add_child(node)
-	# 正泡在水里的东西冻住。加入 no_freeze 组的（玩家、小动物）浮到冰面上来
+	add_child(_ice_body, false, Node.INTERNAL_MODE_BACK)
+
+
+## 正泡在水里的东西冻住。加入 no_freeze 组的（玩家、小动物）浮到冰面上来。
+func _catch_bodies() -> void:
 	for body: Node3D in _bodies:
 		var rec: Dictionary = _bodies[body]
 		var center := body.global_transform * (rec.center as Vector3)
@@ -1064,8 +1105,43 @@ func _set_solid(on: bool) -> void:
 		elif not body.freeze:
 			body.freeze = true
 			_held.append(body)
-	add_child(_ice_body, false, Node.INTERNAL_MODE_BACK)
-	frozen_changed.emit(true)
+
+
+func _break_ice() -> void:
+	if _ice_body:
+		_ice_body.queue_free()
+		_ice_body = null
+	for body in _held:
+		if is_instance_valid(body):
+			body.freeze = false
+			body.sleeping = false
+	_held.clear()
+
+
+## 读档的后半步：物体都回到原位以后，按存档时的水位铺上冰面，把当时冻住的东西再冻住。
+func _restore_ice() -> void:
+	if _restoring.is_empty() or is_building():
+		return      # 河面建好以后 _flush() 会再来一次
+	var saved := _restoring
+	_restoring = {}
+	var was := is_frozen()
+	_break_ice()
+	if saved.solid and _ensure_rows():
+		_lay_ice(saved.level)
+		for path: String in saved.held:
+			var body := get_node_or_null(path) as RigidBody3D
+			if body and not body.freeze:
+				body.freeze = true
+				_held.append(body)
+	# 物体是直接挪过来的，不能当成它们划过了水面
+	for rec: Dictionary in _bodies.values():
+		rec.at = NOWHERE
+		rec.wet = true
+	_drops.clear()
+	if _state:
+		_calm_down()
+	if was != is_frozen():
+		frozen_changed.emit(is_frozen())
 
 
 ## 推进水流动画。各相位都在脚本里累加并取余：流速可以随时渐变，长时间运行也不损失精度。
@@ -1296,9 +1372,19 @@ func _build_ripples() -> void:
 		m.set_shader_parameter(&"window_size", _win_size)
 	_finish.set_shader_parameter(&"window_size", _win_size)
 	_set_param(&"touch_tex", _touch)
+	_calm_down()
+	_wipe = false      # 新的贴图本来就是空的
+
+
+## 水面立刻平静下来。贴图里的旧涟漪不用现在清，下次有东西碰到水面时，第一步就会把它们移到窗口外面去。
+func _calm_down() -> void:
+	_wipe = true
 	_win_center = _window_goal()
 	_carry = 0.0
 	_awake = 0.0
+	if _touch_on:
+		_touch_on = false
+		_set_param(&"touch_window", Vector4.ZERO)
 
 
 ## 涟漪窗口应该放在哪里：镜头前方的一段河道。
@@ -1348,7 +1434,8 @@ func _update_ripples(delta: float) -> void:
 	for m: ShaderMaterial in [_sim_first, _sim_rest] if steps > 1 else [_sim_first]:
 		m.set_shader_parameter(&"window_center", origin)
 		m.set_shader_parameter(&"dt", dt)
-	_sim_first.set_shader_parameter(&"shift", jump - Vector2i(0, moved))
+	_sim_first.set_shader_parameter(&"shift", jump - Vector2i(0, moved) if not _wipe else Vector2i(9999, 0))
+	_wipe = false
 	_sim_first.set_shader_parameter(&"body_count", count)
 	if count > 0:
 		_sim_first.set_shader_parameter(&"body_now", _u_now)

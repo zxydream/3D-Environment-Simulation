@@ -134,6 +134,9 @@ var _variant := PackedByteArray()
 var _normal := PackedVector3Array()
 var _cells := {}                       # Vector2i -> PackedInt32Array，近处网格按格增减
 var _roots := {}                       # 树根占的格子，草地用来避让
+var _felled := {}                      # 砍掉的树 -> 原来的大小
+var _to_fell := PackedVector3Array()   # 存档里砍掉的树
+var _restoring := false                # 读到了存档，还没撒树，撒好以后再砍
 var _active := {}                      # Vector2i -> Array[RID]
 var _pool := {}                        # [种类, 变体, 级别] -> Array[RID]
 var _blocks: Array[Dictionary] = []    # 远景 {rid, multimesh, kind, radius}
@@ -269,13 +272,34 @@ func get_leaf_litter_colors() -> Array[Color]:
 func remove_tree(i: int) -> void:
 	if i < 0 or i >= _pos.size() or _scale[i] <= 0.0:
 		return
+	_felled[i] = _scale[i]
 	_scale[i] = 0.0
-	_release(_cell_of(_pos[i]))
-	_near = Vector2i(1 << 29, 0)
-	_build_blocks()
-	_build_bodies()
-	_build_roots()
-	_announce()
+	_refresh_trees([i])
+
+
+## 还在撒树、生成网格。
+func is_building() -> bool:
+	return _dirty or _building
+
+
+## 交出会变化的状态：砍掉了哪些树。烧焦的树记在 HeatField3D 里。
+func save_state() -> Dictionary:
+	var felled := PackedVector3Array()
+	for i: int in _felled:
+		felled.append(_pos[i])
+	return {felled = felled, travel = _travel}
+
+
+## 恢复 save_state() 交出的状态：砍掉的树不再长出来，后来才砍的树长回来。
+func load_state(from: Dictionary) -> void:
+	_travel = from.get("travel", _travel)
+	_to_fell = from.get("felled", PackedVector3Array())
+	_restoring = true
+	if _placed:
+		var changed := _restore_felled()
+		if changed:
+			_refresh_trees(changed)
+	_process.call_deferred(0.0)      # 等镜头也回到原位，立刻换好近处的树。游戏暂停着的时候，_process 不会自己执行
 
 
 func get_statistics() -> Dictionary:
@@ -321,6 +345,7 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_ENTER_WORLD:
 			add_to_group(&"tree_field")
+			add_to_group(&"saveable")
 			add_to_group(&"grass_blocker")
 			add_to_group(&"weather_listener")
 			add_to_group(&"heat_listener")
@@ -434,6 +459,43 @@ func _flush() -> void:
 		_flush.call_deferred()
 
 
+## 这几棵树砍掉了，或者长回来了。
+func _refresh_trees(changed: Array[int]) -> void:
+	_build_roots()
+	if _building:
+		_dirty = true      # 正在生成，做完以后再来一遍
+		return
+	for i in changed:
+		_release(_cell_of(_pos[i]))
+	_near = Vector2i(1 << 29, 0)
+	_build_blocks()
+	_build_shades()
+	_build_bodies()
+	_announce()
+
+
+## 让砍掉的树和 _to_fell 一致，返回变了的那些。按位置认树：调过范围或密度后，编号会变。
+func _restore_felled() -> Array[int]:
+	_restoring = false
+	var gone := {}
+	for p in _to_fell:
+		for i: int in _cells.get(_cell_of(p), []):
+			if Vector2(_pos[i].x - p.x, _pos[i].z - p.z).length_squared() < 0.04:
+				gone[i] = true
+	var changed: Array[int] = []
+	for i: int in _felled.keys():
+		if not gone.has(i):
+			_scale[i] = _felled[i]
+			_felled.erase(i)
+			changed.append(i)
+	for i: int in gone:
+		if not _felled.has(i):
+			_felled[i] = _scale[i]
+			_scale[i] = 0.0
+			changed.append(i)
+	return changed
+
+
 func _announce() -> void:
 	get_tree().call_group(&"grass_field", &"on_blocker_changed", self, _placed_at)
 
@@ -455,6 +517,7 @@ func _ensure_placed() -> void:
 	_variant.clear()
 	_normal.clear()
 	_cells.clear()
+	_felled.clear()
 	var list := _list()
 	var total := 0.0
 	for s in list:
@@ -555,6 +618,8 @@ func _ensure_placed() -> void:
 				if not _cells.has(cell):
 					_cells[cell] = PackedInt32Array()
 				_cells[cell].append(i)
+	if _restoring:
+		_restore_felled()
 	_build_roots()
 
 

@@ -31,6 +31,7 @@ const DONE := -100.0             # 早就烧完了
 const EPOCH := 48.0              # 每隔这么久把时间起点往后挪一次，保住半精度的精度
 const TICK := 16.0               # 事件按 1/16 秒归到一起
 const FLAME := 3.4               # 一格草明火烧几秒
+const SMOKE := 9.0               # 它冒出的烟几秒散尽
 const COOL := 13.0               # 一格草从点着到完全冷却
 const TREE_BURN := 30.0          # 一棵树从点着到只剩焦黑的树干
 const MAX_EVENTS := 160          # 每帧最多处理几件事，其余的顺延到下一帧
@@ -88,6 +89,7 @@ var _burning_trees := 0
 var _trees := {}                            # 格子 -> [树林, 编号]
 var _power := 1.0
 var _quench := false
+var _burnt := false                         # 有没有东西着过火
 var _cards: Cards
 var _tree_cards: Cards                       # 树上的火单独一池，草地大火不会把它挤掉
 var _lamps: Array[OmniLight3D] = []
@@ -144,6 +146,7 @@ func ignite_tree(field: Node3D, index: int, delay := 0.1) -> bool:
 		return false      # 已经着了，或者烧过了
 	_wake()
 	var start := _clock + delay
+	_burnt = true
 	_tree_at[i] = start
 	_put(i)
 	_trees[i] = [field, index, shape]
@@ -164,29 +167,127 @@ func extinguish() -> void:
 func restore() -> void:
 	if _at.is_empty():
 		return
-	_at.fill(INF)
-	_tree_at.fill(INF)
-	_events.clear()
-	_pending = 0
-	_burning = 0
-	_burning_trees = 0
-	_trees.clear()
-	_recent.clear()
-	_recent_tree.clear()
-	_cards.clear()
-	_tree_cards.clear()
+	var kept := {}
+	for i: int in _held:      # 篝火正烤着的地方不动，其余的雪盖回来
+		if _melt[i] > 0.0:
+			kept[i] = _melt[i]
+	_blank()
+	for i: int in kept:
+		_heat_up(i, kept[i])
 	_quench = false
-	var kept := PackedInt32Array()
-	for i in _warm:      # 篝火正烤着的地方不动，其余的雪盖回来
-		if _held.has(i):
-			kept.append(i)
-		else:
-			_melt[i] = 0.0
-	_warm = kept
-	for i in _at.size():
-		_put(i)
 	_upload()
 	_settle()
+
+
+## 交出烧过的草和树、正在烧的火、化开的雪。什么都没发生过时是空的。存档用。
+func save_state() -> Dictionary:
+	if _at.is_empty() or not (_burnt or _warm.size() > 0):
+		return {}
+	var flaming := []
+	for i: int in _recent_tree:
+		flaming.append([i, _recent_tree[i].position])
+	# 大数组的 duplicate() 只多记一个引用，之后谁先改动谁才真的复制，所以存档的这一帧几乎不花时间
+	return {
+		grid = _n, origin = _origin, cell = cell_size, clock = _clock, epoch = _epoch, burnt = _burnt,
+		grass = _at.duplicate(), trees = _tree_at.duplicate(), melt = _melt.duplicate(), map = _bytes.duplicate(),
+		warm = _warm.duplicate(), warm_next = _warm_next,
+		events = _events.duplicate(true), tick = _tick, done = _done_in_tick, pending = _pending,
+		burning = _burning, burning_trees = _burning_trees, flaming = flaming, recent = _recent.duplicate(),
+		power = _power, quench = _quench,
+	}
+
+
+## 恢复 save_state() 交出的状态。烧到一半的火会接着烧。
+func load_state(from: Dictionary) -> void:
+	if _at.is_empty():
+		return
+	var changed: bool = _burnt or from.get("burnt", false)
+	_blank()
+	_held.clear()
+	_cards.clear()
+	_tree_cards.clear()
+	_power = from.get("power", 1.0)
+	_quench = from.get("quench", false)
+	if from.has("grid"):
+		_burnt = from.burnt
+		_clock = from.clock
+		_epoch = from.epoch
+		if from.grid == _n and is_equal_approx(from.cell, cell_size) and (from.origin as Vector2).is_equal_approx(_origin):
+			_at = from.grass.duplicate()
+			_tree_at = from.trees.duplicate()
+			_melt = from.melt.duplicate()
+			_bytes = from.map.duplicate()
+			_warm = from.warm.duplicate()
+			_warm_next = from.warm_next
+			_events = from.events.duplicate(true)
+			_tick = from.tick
+			_done_in_tick = from.done
+			_pending = from.pending
+			_burning = from.burning
+			_burning_trees = from.burning_trees
+			_recent = from.recent.duplicate()
+		else:
+			_refit(from)
+	_upload()
+	_rekindle.call_deferred(from.get("flaming", []) if _pending > 0 else [], changed)
+
+
+## 存档之后又改过范围或格子大小：按位置对到新的格子上，当时还在烧的算作已经烧完。
+func _refit(from: Dictionary) -> void:
+	var grid: Vector2i = from.grid
+	var burnt: PackedFloat32Array = from.grass
+	var trees: PackedFloat32Array = from.trees
+	var melt: PackedFloat32Array = from.melt
+	for i in _at.size():
+		var c := Vector2i(((_center_of(i) - from.origin) / float(from.cell)).floor())
+		if c.x < 0 or c.y < 0 or c.x >= grid.x or c.y >= grid.y:
+			continue
+		var k := c.y * grid.x + c.x
+		if burnt[k] <= _clock:
+			_at[i] = -1e6
+		if trees[k] <= _clock:
+			_tree_at[i] = -1e6
+		if melt[k] > 0.0:
+			_melt[i] = melt[k]
+			_warm.append(i)
+		if burnt[k] <= _clock or trees[k] <= _clock or melt[k] > 0.0:
+			_put(i)
+
+
+## 读档的后半步：等草地和树林也都就位了，再把还在烧的火摆回去。
+func _rekindle(flaming: Array, changed: bool) -> void:
+	if _cards == null:
+		return
+	for one: Array in flaming:
+		for field in get_tree().get_nodes_in_group(&"tree_field"):
+			var t: int = field.find_tree(one[1], 0.3) if field.has_method(&"get_tree_shape") else -1
+			if t >= 0:
+				var shape: Dictionary = field.get_tree_shape(t)
+				_trees[one[0]] = [field, t, shape]
+				_dress_tree(one[0], shape, _tree_at[one[0]] - _epoch)
+				break
+	for i in _recent:
+		_get_fuel(i)
+	var ticks := _events.keys()
+	ticks.sort()      # 先点着的先放，面片不够用时留下的是新的
+	for tick: int in ticks:
+		for e: int in _events[tick]:
+			@warning_ignore("integer_division")
+			var i := e / 8
+			if e % 8 == Op.COLD and _age(_at[i]) < SMOKE and _get_fuel(i) >= 0.05:
+				_dress_grass(i)
+	var now := _clock - _epoch
+	_cards.material.set_shader_parameter(&"now", now)
+	_cards.material.set_shader_parameter(&"power", _power)
+	get_tree().call_group(&"heat_listener", &"_on_heat_time", now)
+	for lamp in _lamps:
+		lamp.light_energy = 0.0
+		lamp.visible = false
+	if _pending > 0:
+		_lamp_wait = 0.0
+		_update_lamps(1.0)
+	if changed:
+		get_tree().call_group(&"heat_listener", &"_on_heat_settled", self)
 
 
 ## 重新询问哪里有草（改了草地之后调用；草地重新生成时会自动调用）。
@@ -278,6 +379,7 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_ENTER_WORLD:
 			add_to_group(&"heat_field")
+			add_to_group(&"saveable")
 			add_to_group(&"sound_source")
 			add_to_group(&"weather_listener")
 			_ready_to_draw = DisplayServer.get_name() != "headless"
@@ -299,25 +401,33 @@ func _build() -> void:
 	var count := _n.x * _n.y
 	for a: PackedFloat32Array in [_at, _tree_at, _melt, _fuel, _height]:
 		a.resize(count)
-	_at.fill(INF)
-	_tree_at.fill(INF)
-	_melt.fill(0.0)
 	_fuel.fill(-1.0)
-	_events.clear()
-	_pending = 0
-	_burning = 0
-	_burning_trees = 0
-	_warm.clear()
 	_held.clear()
-	_trees.clear()
-	_bytes.resize(count * 8)
-	for i in count:
-		_put(i)
-	_image = Image.create_from_data(_n.x, _n.y, false, Image.FORMAT_RGBAH, _bytes)
+	_image = Image.create_empty(_n.x, _n.y, false, Image.FORMAT_RGBAH)
+	_blank()
 	_map = ImageTexture.create_from_image(_image)
 	_dirty = false
 	_build_view()
 	_listeners = 0
+
+
+## 所有的格子都回到没烧过、雪也没化过的样子。整块填，不逐格循环。
+func _blank() -> void:
+	_at.fill(INF)
+	_tree_at.fill(INF)
+	_melt.fill(0.0)
+	_image.fill(Color(NEVER, 0.0, NEVER, 1.0))      # 与 _put() 写的一致
+	_bytes = _image.get_data()
+	_dirty = true
+	_burnt = false
+	_warm.clear()
+	_events.clear()
+	_pending = 0
+	_burning = 0
+	_burning_trees = 0
+	_trees.clear()
+	_recent.clear()
+	_recent_tree.clear()
 
 
 func _build_view() -> void:
@@ -438,8 +548,8 @@ func _too_wet() -> bool:
 	return float(_weather.get("rain", 0.0)) > rain_to_douse
 
 
-## 这一格有没有可以烧的草。第一次用到时才去问草地，之后记住。
-func _can_burn(i: int) -> bool:
+## 这一格的草有多容易烧，顺便记下地面的高度。第一次用到时才去问草地，之后记住。
+func _get_fuel(i: int) -> float:
 	if _fuel[i] < 0.0:
 		var c := _center_of(i)
 		var best := 0.0
@@ -450,7 +560,11 @@ func _can_burn(i: int) -> bool:
 					best = amount
 					_height[i] = f.get_height_at(Vector3(c.x, 0.0, c.y))
 		_fuel[i] = best
-	if _fuel[i] < 0.05:
+	return _fuel[i]
+
+
+func _can_burn(i: int) -> bool:
+	if _get_fuel(i) < 0.05:
 		return false
 	return float(_weather.get("snow_cover", 0.0)) < 0.3 or _melt[i] > 0.5      # 雪盖住的草点不着
 
@@ -464,6 +578,7 @@ func _push(time: float, i: int, op: Op) -> void:
 
 
 func _schedule(i: int, time: float) -> void:
+	_burnt = true
 	_at[i] = time
 	_put(i)
 	_push(time, i, Op.GRASS)
@@ -521,20 +636,12 @@ func _burn_grass(i: int) -> void:
 	_push(start + FLAME, i, Op.OUT)
 	_push(start + COOL, i, Op.COLD)
 	_heat_up(i, 1.0)
-	var c := _center_of(i)
-	var at := Vector3(c.x, _height[i], c.y)
-	var tier: Dictionary = TIERS[quality]
-	if _luck(i, 5) < tier.every:
-		var s := cell_size * (1.15 + 0.75 * _luck(i, 6))
-		var off := Vector3(_luck(i, 7) - 0.5, 0.0, _luck(i, 8) - 0.5) * cell_size
-		_cards.add(Cards.Kind.FLAME, at + off - Vector3.UP * 0.22 * s, s, s * (1.15 + 0.6 * _fuel[i]), start - _epoch, FLAME * (0.8 + 0.4 * _luck(i, 9)), _luck(i, 10))
-	if smoke and _luck(i, 11) < 0.10 * cell_size / 0.5:
-		_cards.add(Cards.Kind.SMOKE, at + Vector3.UP * 0.4, 1.3, 6.0, start - _epoch, 9.0, _luck(i, 12))
-	if _luck(i, 13) < 0.12:
-		_cards.add(Cards.Kind.SPARK, at, 1.0, 2.6, start - _epoch, FLAME, _luck(i, 14))
+	_dress_grass(i)
 	_recent.append(i)
 	if _recent.size() > 48:
 		_recent = _recent.slice(16)
+	var c := _center_of(i)
+	var at := Vector3(c.x, _height[i], c.y)
 	ignited.emit(at)
 	_spread_grass(i, start)
 	if burn_trees:
@@ -542,6 +649,22 @@ func _burn_grass(i: int) -> void:
 			var t: int = field.find_tree(at, 1.1)
 			if t >= 0:
 				ignite_tree(field, t, 1.2 + 2.5 * _luck(i, 15))
+
+
+## 一格草上的火焰、烟和火星。
+func _dress_grass(i: int) -> void:
+	var c := _center_of(i)
+	var at := Vector3(c.x, _height[i], c.y)
+	var tier: Dictionary = TIERS[quality]
+	var start := _at[i] - _epoch
+	if _luck(i, 5) < tier.every:
+		var s := cell_size * (1.15 + 0.75 * _luck(i, 6))
+		var off := Vector3(_luck(i, 7) - 0.5, 0.0, _luck(i, 8) - 0.5) * cell_size
+		_cards.add(Cards.Kind.FLAME, at + off - Vector3.UP * 0.22 * s, s, s * (1.15 + 0.6 * _fuel[i]), start, FLAME * (0.8 + 0.4 * _luck(i, 9)), _luck(i, 10))
+	if smoke and _luck(i, 11) < 0.10 * cell_size / 0.5:
+		_cards.add(Cards.Kind.SMOKE, at + Vector3.UP * 0.4, 1.3, 6.0, start, SMOKE, _luck(i, 12))
+	if _luck(i, 13) < 0.12:
+		_cards.add(Cards.Kind.SPARK, at, 1.0, 2.6, start, FLAME, _luck(i, 14))
 
 
 ## 算好相邻八格各在什么时候着。风把火往下风处推；湿草、烧得太多时会慢下来。

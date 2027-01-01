@@ -64,6 +64,8 @@ $Campfire3D.lit = false                      # 熄灭篝火
 | 自己的可燃物 | 加入 `fuel_source` 组，实现 `get_fuel_at(世界坐标) -> float`（0 烧不着，1 最旺）和 `get_height_at(世界坐标) -> float` |
 | 自己的着色器读热力图 | 加入 `heat_listener` 组，实现 `_on_heat(h: Dictionary)` 和 `_on_heat_time(now: float)`。写法见草地插件的 `grass_common.gdshaderinc` 里的 `heat_at` |
 
+**存档**：有 World Save 插件时自动存取。用自己的存档系统时，HeatField3D 和 Campfire3D 各有 `save_state()` 和 `load_state(字典)`。烧过的草和树、化开的雪都会恢复，正在烧的火接着烧。读之前先等草地和树林生成好（它们的 `is_building()` 为 `false`）。
+
 火不会自己伤害物体，也不会烧木屋。需要时用上面的 `is_burning_at` 或信号自己处理。
 
 ## 主要参数

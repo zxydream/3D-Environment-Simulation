@@ -54,6 +54,14 @@ static func make(values: Dictionary) -> WeatherPreset:
 	return p
 
 
+## 与 make() 相反：把所有数值交出来，存档用。
+func get_values() -> Dictionary:
+	var out := {}
+	for key in FIELDS:
+		out[key] = get(key)
+	return out
+
+
 ## 把自己设成 a 和 b 之间的某个状态。雨雪和闪电等云聚起来才开始，转晴时先停。
 func blend(a: WeatherPreset, b: WeatherPreset, t: float) -> void:
 	set_block_signals(true)

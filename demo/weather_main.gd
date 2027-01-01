@@ -1,5 +1,6 @@
 extends Node3D
-## 天气演示：SkyWeather3D 带动草地、河流、树林、火、小生物和声音一起变化。七个插件互不依赖，放进同一个场景就会自动配合。
+## 天气演示：SkyWeather3D 带动草地、河流、树林、火、小生物和声音一起变化，随时可以存档、读档。
+## 八个插件互不依赖，放进同一个场景就会自动配合。
 
 @export var sky: SkyWeather3D
 @export var river: River3D
@@ -9,6 +10,7 @@ extends Node3D
 @export var campfire: Campfire3D
 @export var wildlife: Wildlife3D
 @export var sound: AmbientSound3D
+@export var save: WorldSave
 @export var landscape: Node3D
 @export var ball: RigidBody3D
 @export var camera: Camera3D
@@ -24,6 +26,7 @@ const SEASONS: PackedStringArray = ["春", "夏", "秋", "冬"]
 const SEASON_PEAKS: Array[float] = [0.56, 1.5, 2.55, 3.5]      # 点季节按钮时换到哪一天：花开、盛夏、红叶、隆冬
 const SEASON_DAYS := 0.5         # 季节流逝时，一季有几个游戏日（半天 = 5 分钟）
 const STYLES: PackedStringArray = ["写实", "旷野卡通"]
+const SLOTS: PackedStringArray = ["1", "2", "3"]
 
 var _stat_time := 0.0
 var _frame_ms := 16.0
@@ -31,6 +34,7 @@ var _testing := false
 var _notice := 0          # 第几条提示，用来判断过期的提示还该不该收起
 var _vsync := DisplayServer.VSYNC_ENABLED
 var _calendar: Tween
+var _slot := SLOTS[0]
 
 
 func _ready() -> void:
@@ -74,18 +78,23 @@ func _build_panel() -> void:
 	hud.add_buttons({&"ignite": "点火", &"campfire": "篝火", &"restore": "恢复草木"})
 	hud.add_title("声音")
 	hud.add_slider(&"volume", "音量", 0.0, 2.0, sound.volume)
+	hud.add_title("存档")
+	hud.add_slots(SLOTS, 0)
 	hud.add_title("画面")
 	hud.add_style(STYLES, 0)
 	hud.add_quality(PackedStringArray(["低", "中", "高"]), sky.quality)
 	hud.add_buttons({&"bench": "性能测试"})
 	hud.add_buttons({&"meadow": "← 草地", &"river": "← 河流"})
-	hud.set_tips("WASD 滚动小球　空格 跳跃　拖动 旋转视角（往下拖可以仰望天空）　滚轮 缩放　1–7 切换天气　F 点火　C 篝火　T 打闪　P 性能测试　Tab 收起面板")
+	hud.set_tips("WASD 滚动小球　空格 跳跃　拖动 旋转视角（往下拖可以仰望天空）　滚轮 缩放　1–7 切换天气　F 点火　C 篝火　T 打闪　K 存档　L 读档　P 性能测试　Tab 收起面板")
 	hud.setting_changed.connect(_on_setting)
 	hud.quality_picked.connect(set_quality)
 	hud.style_picked.connect(set_style)
 	hud.action.connect(_on_action)
 	sky.season_changed.connect(func(i: int) -> void: hud.select_choice(&"season", i))
 	sky.weather_changed.connect(func(w: int) -> void: hud.select_choice(&"weather", w))
+	save.saving.connect(func(note: Dictionary) -> void: note.text = "%s %s %s" % [_date_text(), _hour_text(), SkyWeather3D.weather_names()[sky.weather]])
+	save.loaded.connect(_on_loaded)
+	_show_slot()
 
 
 func set_quality(i: int) -> void:
@@ -135,6 +144,9 @@ func _on_setting(id: StringName, v: float) -> void:
 			if v > 0.5 and sky.day_length <= 0.0:
 				_tell("时间停着。打开“时间流逝”，季节才会走")
 		&"volume": sound.volume = v
+		&"slot":
+			_slot = SLOTS[int(v)]
+			_show_slot()
 		&"auto": sky.auto_change = 1.0 if v > 0.5 else 0.0
 
 
@@ -154,6 +166,8 @@ func _on_action(id: StringName) -> void:
 		&"ignite": _ignite()
 		&"campfire": campfire.lit = not campfire.lit
 		&"restore": heat.restore()
+		&"save": _save_game()
+		&"load": _load_game()
 		&"bench": run_benchmark()
 		&"meadow": get_tree().change_scene_to_file("res://demo/main.tscn")
 		&"river": get_tree().change_scene_to_file("res://demo/river.tscn")
@@ -171,6 +185,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_F: _ignite()
 		KEY_C: _on_action(&"campfire")
 		KEY_T: _on_action(&"bolt")
+		KEY_K: _save_game()
+		KEY_L: _load_game()
 		KEY_TAB: hud.toggle_panels()
 		KEY_P: run_benchmark()
 		KEY_H: hud.set_all_visible(not hud.visible)
@@ -198,6 +214,56 @@ func _ignite() -> void:
 		_tell("这里没有可以烧的草")
 
 
+# ------------------------------------------------------------------ 存档
+
+func _save_game() -> void:
+	if _testing or save.is_loading():
+		return
+	var error: Error = await save.save_game(_slot)
+	_tell("已存到档位 %s" % _slot if error == OK else "没存上：%s" % error_string(error))
+	_show_slot()
+
+
+func _load_game() -> void:
+	if not _testing:
+		save.load_game(_slot)
+
+
+func _on_loaded(slot: String, error: Error) -> void:
+	match error:
+		OK: _tell("已读取档位 %s" % slot)
+		ERR_FILE_NOT_FOUND: _tell("档位 %s 还是空的。按 K 存一个" % slot)
+		ERR_FILE_CORRUPT: _tell("档位 %s 的文件坏了，读不出来" % slot)
+		_: _tell("读不了档位 %s：%s" % [slot, error_string(error)])
+
+
+## 选中的档位里有什么：存的时间，当时游戏里的日期、时刻和天气。
+func _show_slot() -> void:
+	var text := "还是空的"
+	for one in await save.list_saves():
+		if one.slot == _slot:
+			var bias: int = Time.get_time_zone_from_system().bias
+			text = Time.get_datetime_string_from_unix_time(one.time + bias * 60, true).substr(5, 11) + " 存的　" + str(one.note.get("text", "")) if one.error == OK else "文件坏了"
+	hud.set_slot_note(text)
+
+
+## 演示自己的开关也存下来。时间走不走、天气换不换属于设置，插件不会替我们存。
+func save_state() -> Dictionary:
+	return {flow = sky.day_length > 0.0, auto = sky.auto_change > 0.0, year = sky.season_days > 0.0, forest = forest.visible, wildlife = wildlife.visible}
+
+
+func load_state(from: Dictionary) -> void:
+	if _calendar:
+		_calendar.kill()
+	sky.day_length = DAY_MINUTES if from.flow else 0.0
+	sky.auto_change = 1.0 if from.auto else 0.0
+	sky.season_days = SEASON_DAYS if from.year else 0.0
+	forest.visible = from.forest
+	wildlife.visible = from.wildlife
+	for id: StringName in from:
+		hud.set_check(id, from[id])
+
+
 func _tell(text: String) -> void:
 	_notice += 1
 	var mine := _notice
@@ -205,6 +271,15 @@ func _tell(text: String) -> void:
 	await get_tree().create_timer(2.0).timeout
 	if mine == _notice and not _testing:
 		hud.notify_text("")
+
+
+func _date_text() -> String:
+	var date := Time.get_date_dict_from_unix_time(int(sky.day_of_year - 1.0) * 86400)      # 1970 年不是闰年，第一天正好是 1 月 1 日
+	return "%d月%d日" % [date.month, date.day]
+
+
+func _hour_text() -> String:
+	return "%02d:%02d" % [int(sky.time_of_day), int(fposmod(sky.time_of_day, 1.0) * 60.0)]
 
 
 func _physics_process(_delta: float) -> void:
@@ -227,9 +302,8 @@ func _process(delta: float) -> void:
 		return
 	_stat_time = 0.25
 	var vp := get_viewport().get_viewport_rid()
-	hud.show_value(&"hour", sky.time_of_day, "%02d:%02d" % [int(sky.time_of_day), int(fposmod(sky.time_of_day, 1.0) * 60.0)])
-	var date := Time.get_date_dict_from_unix_time(int(sky.day_of_year - 1.0) * 86400)      # 1970 年不是闰年，第一天正好是 1 月 1 日
-	hud.show_value(&"day", sky.day_of_year, "%d月%d日" % [date.month, date.day])
+	hud.show_value(&"hour", sky.time_of_day, _hour_text())
+	hud.show_value(&"day", sky.day_of_year, _date_text())
 	var around := wildlife.get_present_kinds()
 	hud.set_stats("%d FPS" % roundi(1000.0 / maxf(_frame_ms, 0.01)),
 			"GPU %.2f ms · CPU %.2f ms\n气温 %.0f℃ · 河面结冰 %d%%\n地面湿度 %d%% · 积水 %d%% · 积雪 %d%%\n风速 %.1f 米/秒 · 绘制调用 %d\n小生物：%s" % [

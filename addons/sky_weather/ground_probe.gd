@@ -34,13 +34,14 @@ func reset(base: float) -> void:
 
 
 ## 在物理帧里调用。waters 是能回答 get_surface_height_at() 的水面（例如 River3D）。
-func update(space: PhysicsDirectSpaceState3D, at: Vector3, mask: int, waters: Array[Node]) -> void:
+## all = true 时一次补完，不分摊：读档后镜头突然到了别处，不能让屋里先下一秒钟的雨。
+func update(space: PhysicsDirectSpaceState3D, at: Vector3, mask: int, waters: Array[Node], all := false) -> void:
 	if absf(at.y - _base) > 60.0:
 		reset(at.y)
 	_query.collision_mask = mask
 	var home := Vector2(floorf(at.x / CELL), floorf(at.z / CELL)) - Vector2(N, N) * 0.5
 	var rays := 0
-	for i in SCAN:
+	for i in N * N if all else SCAN:
 		var k := _next
 		_next = (_next + 1) % (N * N)
 		var tx := k % N
@@ -48,7 +49,7 @@ func update(space: PhysicsDirectSpaceState3D, at: Vector3, mask: int, waters: Ar
 		var ty := k / N
 		var cell := Vector2(home.x + fposmod(tx - home.x, N), home.y + fposmod(ty - home.y, N))
 		var stale := _owner[k] != cell
-		if not stale and i % 20 != 0:    # 已经测过的也偶尔复查，照顾会动的平台
+		if not stale and (all or i % 20 != 0):    # 已经测过的也偶尔复查，照顾会动的平台
 			continue
 		_owner[k] = cell
 		var x := (cell.x + 0.5) * CELL
@@ -61,7 +62,7 @@ func update(space: PhysicsDirectSpaceState3D, at: Vector3, mask: int, waters: Ar
 		_image.set_pixel(tx, ty, Color(maxf(maxf(y, water) - _base, -1000.0), maxf(maxf(y - 1.0, water) - _base, -1000.0), 0.0))
 		_dirty = true
 		rays += 1
-		if rays >= RAYS:
+		if rays >= RAYS and not all:
 			break
 	if _dirty:
 		_dirty = false

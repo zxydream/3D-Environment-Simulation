@@ -221,10 +221,43 @@ static func style_names() -> PackedStringArray:
 
 ## 立刻抹掉所有压痕。
 func clear_trails() -> void:
-	if _state:
-		_state.setup(_state.get_width(), _state.get_height(), DrawableTexture2D.DRAWABLE_FORMAT_RGBAH, Color(0, 0, 0, 1))
-		_scratch.setup(_state.get_width(), _state.get_height(), DrawableTexture2D.DRAWABLE_FORMAT_RGBAH, Color(0, 0, 0, 1))
-		_push_interaction_uniforms()
+	if _state == null or _sim == null:
+		return
+	# 把整个窗口滚到外面去，剩下的就是一片空白。重新建贴图的话，要上传好几兆数据，会卡一下
+	_sim.set_shader_parameter(&"scroll_uv", Vector2(2.0, 2.0))
+	_sim.set_shader_parameter(&"body_count", 0)
+	_sim.set_shader_parameter(&"wave_count", 0)
+	_state.blit_rect(Rect2i(Vector2i.ZERO, _state.get_size()), _scratch, Color.WHITE, 0, _sim)
+
+
+## 还在贴合地形、生成草叶。
+func is_building() -> bool:
+	return (_dirty or _building) and DisplayServer.get_name() != "headless"
+
+
+## 交出会变化的状态：风浪吹到了哪里。压痕十几秒就会自己恢复，要存就得从显卡读回来、卡住一帧，所以不存。
+func save_state() -> Dictionary:
+	return {wind_travel = _get_wind().travel}
+
+
+## 恢复 save_state() 交出的状态。旧的压痕会抹掉，压在草上的物体立刻压平脚下的草。
+func load_state(from: Dictionary) -> void:
+	_get_wind().travel = from.get("wind_travel", _get_wind().travel)
+	_push_wind()
+	_waves.clear()
+	_press_again.call_deferred()
+
+
+## 读档的后半步：等镜头和物体都回到了原位再压。
+func _press_again() -> void:
+	if _state == null or _sim == null or not is_visible_in_tree():
+		return
+	clear_trails()
+	for body in GrassInteractor3D.active:
+		body.snap()
+	_recenter_window(true)
+	_awake = 1.1
+	_update_interaction(1.0)      # 走一大步，直接压到底
 
 
 ## 压草状态贴图（RG = 倒伏方向×程度，B = 抖动），可给雪地、泥地等其它材质复用。
@@ -302,6 +335,7 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_ENTER_WORLD:
 			add_to_group(&"grass_field")
+			add_to_group(&"saveable")
 			add_to_group(&"weather_listener")
 			add_to_group(&"heat_listener")
 			add_to_group(&"fuel_source")
@@ -1095,7 +1129,9 @@ func _push_interaction_uniforms() -> void:
 	var window := Vector4(_win_center.x, _win_center.y, 1.0 / _win_size, 1.0 / _win_size)
 	for m: ShaderMaterial in [_material, ground_material]:
 		if m:
-			m.set_shader_parameter(&"interaction_map", _state)
+			# 设一次贴图，引擎就要把用这个材质的几百块草全部重新登记一遍。镜头走几米就会来到这里，所以没换就不要再设
+			if m.get_shader_parameter(&"interaction_map") != _state:
+				m.set_shader_parameter(&"interaction_map", _state)
 			m.set_shader_parameter(&"interaction_window", window)
 
 

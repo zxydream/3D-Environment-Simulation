@@ -45,6 +45,7 @@ const TILES := 8                 # 云图每边分成几块
 const SLICES := 8                # 画完后分几条抹平采样颗粒
 const STEPS := TILES * TILES + SLICES
 const CYCLE := 1.2               # 画完一轮云图大约用几秒
+const AHEAD := 4                 # 为读档提前画云图时，每帧画几块
 const SUN_POWER := 4.8           # 大气层外的阳光强度，对应 DirectionalLight3D 的 Energy
 const MOON_POWER := 0.50
 const MOON_TINT := Vector3(0.58, 0.76, 1.0)     # 人眼在暗处看到的月光偏蓝
@@ -201,6 +202,9 @@ var _shape: ImageTexture3D
 var _blank: ImageTexture
 var _tile := 0
 var _debt := 0.0
+var _ahead := {}                            # 为读档提前画的云图，是按这些参数画的
+var _ahead_done := false
+var _ahead_age := 0.0
 var _travel := Vector2.ZERO                 # 云随风走过的距离（千米）
 var _evolve := 0.0
 var _seed := 0
@@ -237,6 +241,7 @@ var _covering := false
 var _cover_check := 0.0
 var _heat := {}                             # 热力图，见 HeatField3D
 var _movers := {}                           # 会动的物体上的积雪：MeshInstance3D -> {turn, cap, amount, sent}
+var _caps := {}                             # 读档时带来的积雪：路径 -> [朝哪一面, 多少]
 
 
 ## 立刻重算整个天空，不等分帧更新。剧情里突然跳到另一个时间或天气时用。
@@ -247,12 +252,21 @@ func refresh() -> void:
 	_update_sun()
 	_update_air()
 	_update_light()
-	_tile = 0
-	_draw_tiles(STEPS)
+	var drawn := _ahead_fits()
+	_drop_ahead()
+	if drawn:
+		_dress_sky()
+		_show_map()
+	else:
+		_tile = 0
+		_draw_tiles(STEPS)
 	# 画面由前后两张云图混合而成，刚刷新时都用这一张，不必画两遍
 	_map_travel[1] = _map_travel[0]
 	_sky_mat.set_shader_parameter(&"cloud_before", _maps[0])
 	_push_frame()     # 引擎马上要用这些数据重算天空反射
+	# 天空反射、环境光、雾的颜色平时由引擎分十来帧慢慢重算。这里等不了：把材质摘下再装上，它就会在下一帧一次算完
+	RenderingServer.sky_set_material(_sky.get_rid(), RID())
+	RenderingServer.sky_set_material(_sky.get_rid(), _sky_mat.get_rid())
 
 
 ## 让天气在 seconds 秒内变成 preset。
@@ -377,6 +391,103 @@ func set_surface(wet: float, snow := 0.0) -> void:
 	snow_cover = clampf(snow, 0.0, 1.0)
 
 
+## 交出会随时间变化的状态：时刻、日期、天气（正在过渡也算）、地面的干湿和积雪、云飘到了哪里。
+## 场景里设好的东西不在内，例如画质、风格、一天有多长。
+## 场景里有存档插件（WorldSave）时会自动用上，也可以放进你自己的存档。
+func save_state() -> Dictionary:
+	var caps := {}
+	for mesh: Variant in _movers:
+		if is_instance_valid(mesh) and mesh.is_inside_tree():
+			caps[str(get_path_to(mesh))] = [_movers[mesh].cap, _movers[mesh].amount]
+	var known := PRESETS.find(_to)      # 自带的天气记编号就够了，自定义的记下全部数值
+	return {
+		time = time_of_day, day = day_of_year, moon = moon_phase, wind_direction = wind_direction,
+		weather = weather, to = known if known >= 0 else _to.get_values(), from = _from.get_values() if _progress < 1.0 else {},
+		progress = _progress, seconds = _seconds, until_change = _until_change, next_strike = _next_strike,
+		wetness = wetness, puddles = puddles, snow_cover = snow_cover, temperature = temperature, caps = caps,
+		travel = _travel, evolve = _evolve, spot = _spot(), clock = _clock, bow = _bow, sun_seen = _sun_seen,
+	}
+
+
+## 快要读档时先调用它：把存档那一刻的云图提前画好，分成十几帧，眼前的画面不变。画好以前 is_building() 是 true。
+## 接着调用 load_state()，那一帧直接换上，不会卡。不先调用也能读，只是要在那一帧里把整张云图画完。
+func prepare_state(from: Dictionary) -> void:
+	if not _can_draw or not is_inside_tree():
+		return
+	var ends := _saved_presets(from)
+	var then := WeatherPreset.new()
+	then.blend(ends[0], ends[1], from.get("progress", 1.0))
+	var lights := _sun_and_moon(from.get("day", day_of_year), from.get("time", time_of_day), from.get("moon", moon_phase))
+	var travel: Vector2 = from.get("travel", _travel)
+	var plan := _plan(then, lights[0], lights[1], travel, from.get("evolve", _evolve), from.get("spot", _spot()))
+	_ahead = plan
+	_ahead_done = false
+	_ahead_age = 0.0
+	_map_travel[2] = travel
+	_aim_clouds(plan)
+	for i in STEPS:
+		_draw_tile(i)
+		if i % AHEAD == AHEAD - 1:
+			await get_tree().process_frame      # 暂停的时候也有这个信号
+			if not is_same(_ahead, plan):       # 半路上换了画质，或者离开了场景
+				return
+	_ahead_done = true
+
+
+## 正在为读档提前画云图。
+func is_building() -> bool:
+	return not _ahead.is_empty() and not _ahead_done
+
+
+## 恢复 save_state() 交出的状态，立刻到位，不过渡。
+func load_state(from: Dictionary) -> void:
+	time_of_day = from.get("time", time_of_day)
+	day_of_year = from.get("day", day_of_year)
+	moon_phase = from.get("moon", moon_phase)
+	wind_direction = from.get("wind_direction", wind_direction)
+	weather = from.get("weather", weather)
+	var ends := _saved_presets(from)
+	_from = ends[0]
+	_to = ends[1]
+	_progress = from.get("progress", 1.0)
+	_seconds = maxf(from.get("seconds", transition_time), 0.01)
+	state.blend(_from, _to, _progress)
+	_until_change = from.get("until_change", _until_change)
+	_next_strike = from.get("next_strike", _next_strike)
+	wetness = from.get("wetness", 0.0)
+	puddles = from.get("puddles", 0.0)
+	snow_cover = from.get("snow_cover", 0.0)
+	_travel = from.get("travel", _travel)
+	_evolve = from.get("evolve", _evolve)
+	_clock = from.get("clock", _clock)
+	_bow = from.get("bow", 0.0)
+	_sun_seen = from.get("sun_seen", 1.0)
+	_sun_check = 0.0
+	_thunder.clear()
+	_update_sun()
+	temperature = from.get("temperature", _air_temperature())
+	_tell_listeners()
+	_movers.clear()
+	_caps = from.get("caps", {})
+	_catch_up.call_deferred()
+
+
+## 存档那一刻，天气正从哪一种变成哪一种。
+func _saved_presets(from: Dictionary) -> Array[WeatherPreset]:
+	var to: Variant = from.get("to", clampi(from.get("weather", weather), 0, PRESETS.size() - 1))
+	return [WeatherPreset.make(from.get("from", {})), WeatherPreset.make(to) if to is Dictionary else PRESETS[to]]
+
+
+## 读档的后半步：等镜头和物体都回到原位，再在这一帧画出来之前重画云，并把雪贴回物体上原来的那一面。
+func _catch_up() -> void:
+	refresh()
+	if not ProjectSettings.get_setting("physics/3d/run_on_separate_thread", false):      # 开了这一项，就只有物理帧里能发射线
+		_probe_ground(true)
+	_cover_check = 0.0
+	_process(0.0)      # 雨雪、灯光也立刻跟上。游戏暂停着的时候，_process 不会自己执行
+	_caps = {}
+
+
 func get_statistics() -> Dictionary:
 	return {map = TIERS[quality].map, tile = _tile, sun = rad_to_deg(asin(_sun_dir.y)), light = _light.light_energy if _light else 0.0}
 
@@ -397,12 +508,14 @@ func _notification(what: int) -> void:
 			temperature = _air_temperature()
 			add_to_group(&"heat_listener")
 			add_to_group(&"weather_source")
+			add_to_group(&"saveable")
 			set_process(true)
 		NOTIFICATION_ENTER_TREE:
 			_apply_shadow_map_size()
 		NOTIFICATION_EXIT_TREE:
 			_cover_surfaces(false)
 			_use_shadow_map(0)
+			_drop_ahead()
 		NOTIFICATION_PREDELETE:
 			_maps.clear()
 
@@ -495,11 +608,16 @@ func _prepare_effects() -> void:
 
 
 func _physics_process(_delta: float) -> void:
-	if not collide or _drops == null or (state.rain <= 0.0 and state.snow <= 0.0 and not _covering) or Engine.is_editor_hint():
+	_probe_ground(false)
+
+
+## 看看镜头周围的地面和屋顶有多高。all = false 时每次只看一小部分。
+func _probe_ground(all: bool) -> void:
+	if not collide or not _can_draw or _drops == null or (state.rain <= 0.0 and state.snow <= 0.0 and not _is_covered()) or Engine.is_editor_hint():
 		return
 	var cam := get_viewport().get_camera_3d()
 	if cam:
-		_drops.probe.update(get_world_3d().direct_space_state, cam.global_position, collide_layers, get_tree().get_nodes_in_group(&"water_surface"))
+		_drops.probe.update(get_world_3d().direct_space_state, cam.global_position, collide_layers, get_tree().get_nodes_in_group(&"water_surface"), all)
 
 
 # ------------------------------------------------------------------ 搭建
@@ -561,6 +679,7 @@ func _build_maps() -> void:
 	_cloud_mat.set_shader_parameter(&"map_size", float(n))
 	_cloud_mat.set_shader_parameter(&"steps", TIERS[quality].steps)
 	_cloud_mat.set_shader_parameter(&"light_steps", TIERS[quality].light)
+	_drop_ahead()
 	_tile = 0
 
 
@@ -583,6 +702,8 @@ func _link_nodes() -> void:
 		add_child(_light, false, INTERNAL_MODE_BACK)
 	# 天空由着色器自己画，灯光不参与，亮度变化时才不会触发反射重算
 	_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	# 方向每帧都由这里直接给，再插值的话，跳时间、打闪的那一刻影子会先从旧方向扫过来
+	_light.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	if world_environment:
 		if _world and _world != world_environment and _world.get_parent() == self:
 			_world.queue_free()
@@ -652,12 +773,18 @@ func _celestial(dec: float, h: float) -> Vector3:
 
 
 func _update_sun() -> void:
-	var tilt := deg_to_rad(23.44) * sin(TAU * (day_of_year - 81.0) / 365.0)
-	var h := (time_of_day - 12.0) / 24.0 * TAU
-	_sun_dir = _celestial(tilt, h)
+	var both := _sun_and_moon(day_of_year, time_of_day, moon_phase)
+	_sun_dir = both[0]
+	_moon_dir = both[1]
+
+
+## 某一天、某个时刻，太阳和月亮的方向。
+func _sun_and_moon(day: float, time: float, moon: float) -> PackedVector3Array:
+	var tilt := deg_to_rad(23.44) * sin(TAU * (day - 81.0) / 365.0)
+	var h := (time - 12.0) / 24.0 * TAU
 	# 月亮每天比太阳晚一点升起，满月时正好与太阳相对，所以整夜可见
-	var age := moon_phase * TAU
-	_moon_dir = _celestial(tilt * cos(age) + deg_to_rad(5.0) * sin(age), h - age)
+	var age := moon * TAU
+	return [_celestial(tilt, h), _celestial(tilt * cos(age) + deg_to_rad(5.0) * sin(age), h - age)]
 
 
 ## 从离地 h 千米处看向 dir，阳光穿过大气后剩下的比例。
@@ -791,6 +918,12 @@ func _update_air() -> void:
 # ------------------------------------------------------------------ 云
 
 func _update_clouds(delta: float) -> void:
+	if _ahead:      # 正在画的那一轮先停下，眼前还是原来那两张
+		if _ahead_done:
+			_ahead_age += delta
+		if _ahead_age < 1.0:
+			return
+		_drop_ahead()      # 画好一秒了，也没有来读档
 	# 按时间分配，帧率高低都是大约 CYCLE 秒一轮
 	_debt = minf(_debt + delta / CYCLE * STEPS, STEPS)
 	var n := int(_debt)
@@ -799,48 +932,92 @@ func _update_clouds(delta: float) -> void:
 
 
 func _draw_tiles(count: int) -> void:
-	var size: int = TIERS[quality].map / TILES
 	for i in count:
 		if _tile == 0:
 			_begin_cycle()
-		if _tile < TILES * TILES:
-			@warning_ignore("integer_division")
-			_raw.blit_rect(Rect2i((_tile % TILES) * size, (_tile / TILES) * size, size, size), _blank, Color.WHITE, 0, _cloud_mat)
-		else:
-			_maps[2].blit_rect(Rect2i(0, (_tile - TILES * TILES) * size, size * TILES, size), _raw, Color.WHITE, 0, _filter_mat)
+		_draw_tile(_tile)
 		_tile += 1
 		if _tile == STEPS:
-			_tile = 0
-			_maps[2].generate_mipmaps()
-			_maps = [_maps[2], _maps[0], _maps[1]]
-			_map_travel = [_map_travel[2], _map_travel[0], _map_travel[1]]
-			# 换上新云图的同时，引擎会顺便刷新天空反射
-			_sky_mat.set_shader_parameter(&"cloud_now", _maps[0])
-			_sky_mat.set_shader_parameter(&"cloud_before", _maps[1])
-			_drops.share_sky(&"cloud_now", _maps[0])
+			_show_map()
+
+
+## 画一轮云图里的第几块。前面是一块一块的云，最后几条把采样的颗粒抹平。
+func _draw_tile(i: int) -> void:
+	@warning_ignore("integer_division")
+	var size: int = TIERS[quality].map / TILES
+	if i < TILES * TILES:
+		@warning_ignore("integer_division")
+		_raw.blit_rect(Rect2i((i % TILES) * size, (i / TILES) * size, size, size), _blank, Color.WHITE, 0, _cloud_mat)
+	else:
+		_maps[2].blit_rect(Rect2i(0, (i - TILES * TILES) * size, size * TILES, size), _raw, Color.WHITE, 0, _filter_mat)
+	if i == STEPS - 1:
+		_maps[2].generate_mipmaps()
+
+
+## 一轮画完，换上新的云图，原来的那张当“上一轮”。
+func _show_map() -> void:
+	_tile = 0
+	_maps = [_maps[2], _maps[0], _maps[1]]
+	_map_travel = [_map_travel[2], _map_travel[0], _map_travel[1]]
+	# 换上新云图的同时，引擎会顺便刷新天空反射
+	_sky_mat.set_shader_parameter(&"cloud_now", _maps[0])
+	_sky_mat.set_shader_parameter(&"cloud_before", _maps[1])
+	_drops.share_sky(&"cloud_now", _maps[0])
+
+
+func _begin_cycle() -> void:
+	_map_travel[2] = _travel
+	_aim_clouds(_plan(state, _sun_dir, _moon_dir, _travel, _evolve, _spot()))
+	_dress_sky()
+
+
+## 云图是围着镜头画的，这是镜头的位置（千米）。
+func _spot() -> Vector2:
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	return Vector2(cam.global_position.x, cam.global_position.z) * 0.001 if cam else Vector2.ZERO
+
+
+## 画一轮云图要用的参数，名字和着色器里的一样。
+func _plan(weather_then: WeatherPreset, sun: Vector3, moon: Vector3, travel: Vector2, evolve: float, spot: Vector2) -> Dictionary:
+	var out := {drift = spot - travel, evolve = evolve, light_direction = sun if sun.y > -0.09 else moon}
+	for id: String in ["cover", "patchiness", "tower", "wisps", "thickness", "slab"]:
+		out[id] = weather_then.get(id)
+	return out
 
 
 ## 一轮云图用同一组参数画完，块与块之间才没有接缝。
-func _begin_cycle() -> void:
+func _aim_clouds(plan: Dictionary) -> void:
 	_seed = (_seed + 1) % 64
-	_map_travel[2] = _travel
-	var here := Vector2.ZERO
-	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
-	if cam:
-		here = Vector2(cam.global_position.x, cam.global_position.z) * 0.001
-	var key := _sun_dir if _sun_dir.y > -0.09 else _moon_dir
 	_cloud_mat.set_shader_parameter(&"jitter_seed", float(_seed))
-	_cloud_mat.set_shader_parameter(&"drift", here - _travel)
-	_cloud_mat.set_shader_parameter(&"evolve", _evolve)
-	_cloud_mat.set_shader_parameter(&"light_direction", key)
-	for id: StringName in [&"cover", &"patchiness", &"tower", &"wisps", &"thickness", &"slab"]:
-		_cloud_mat.set_shader_parameter(id, state.get(id))
+	for id: String in plan:
+		_cloud_mat.set_shader_parameter(id, plan[id])
+
+
+## 天空着色器里跟着天气变、但不用每帧更新的参数。
+func _dress_sky() -> void:
 	_sky_mat.set_shader_parameter(&"slab", state.slab)
 	_sky_mat.set_shader_parameter(&"cirrus", state.cirrus)
 	_sky_mat.set_shader_parameter(&"sun_size", sun_size)
 	_sky_mat.set_shader_parameter(&"moon_size", moon_size)
 	_sky_mat.set_shader_parameter(&"mist", state.fog * 0.06)
 	_sky_mat.set_shader_parameter(&"look", style)
+
+
+## 提前画好的云图，现在是不是正好用得上。镜头差几十米看不出来，下一轮就会对准。
+func _ahead_fits() -> bool:
+	if _ahead.is_empty() or is_building():
+		return false
+	var want := _plan(state, _sun_dir, _moon_dir, _travel, _evolve, _spot())
+	var off: Vector2 = want.drift - _ahead.drift
+	want.drift = _ahead.drift
+	return want == _ahead and off.length() < 0.1
+
+
+## 不用提前画的那张了。平常的那一轮只画了一半，草稿又被盖掉了，要从头画。
+func _drop_ahead() -> void:
+	if _ahead:
+		_ahead = {}
+		_tile = 0
 
 
 func _put(slot: int, a: float, b: float, c: float, d: float) -> void:
@@ -1013,11 +1190,16 @@ func _tell_listeners() -> void:
 		get_tree().call_group(&"weather_listener", &"_on_weather", now)
 
 
+## 物体上有没有雨水或积雪。
+func _is_covered() -> bool:
+	return wetness > 0.01 or snow_cover > 0.005
+
+
 ## weather_surface 组里的物体（以及它们的子节点）会被打湿、积雪，用的是 Material Overlay，不碰原来的材质。
 func _update_cover(delta: float) -> void:
 	if Engine.is_editor_hint() or not _can_draw:
 		return    # 编辑器里不挂，免得被存进场景文件
-	var on := wetness > 0.01 or snow_cover > 0.005
+	var on := _is_covered()
 	_cover_check -= delta
 	if on != _covering or (on and _cover_check <= 0.0):
 		_cover_check = 1.0      # 后来才加进组里的物体，一秒内也会蒙上
@@ -1076,7 +1258,8 @@ func _track_snow(mesh: GeometryInstance3D) -> void:
 	while up and not (up is RigidBody3D or up is CharacterBody3D or up is AnimatableBody3D):
 		up = up.get_parent()
 	if up:
-		_movers[mesh] = {turn = mesh.global_basis.orthonormalized(), cap = Vector3.UP, amount = 1.0, sent = Vector4.ZERO}
+		var kept: Array = _caps.get(str(get_path_to(mesh)), [Vector3.UP, 1.0])
+		_movers[mesh] = {turn = mesh.global_basis.orthonormalized(), cap = kept[0], amount = kept[1], sent = Vector4.ZERO}
 
 
 func _cover_surfaces(on: bool) -> void:

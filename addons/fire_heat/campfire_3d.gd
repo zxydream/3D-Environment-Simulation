@@ -56,9 +56,25 @@ func get_bounds() -> AABB:
 	return AABB(global_position - Vector3.ONE * 2.0 * fire_size, Vector3.ONE * 4.0 * fire_size)
 
 
+## 交出会变化的状态：点没点着、火烧得多旺。存档用。
+func save_state() -> Dictionary:
+	return {lit = lit, power = _power, soaked = _soaked, time = _time}
+
+
+## 恢复 save_state() 交出的状态，立刻到位。
+func load_state(from: Dictionary) -> void:
+	lit = from.get("lit", lit)
+	_power = from.get("power", 1.0 if lit else 0.0)
+	_soaked = from.get("soaked", 0.0)
+	_time = from.get("time", _time)
+	_push()
+	_process(0.0)      # 火光也立刻跟上
+
+
 func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_ENTER_WORLD:
+			add_to_group(&"saveable")
 			add_to_group(&"heat_source")
 			add_to_group(&"sound_source")
 			add_to_group(&"grass_blocker")

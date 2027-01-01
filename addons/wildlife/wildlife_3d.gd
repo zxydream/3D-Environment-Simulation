@@ -164,6 +164,15 @@ func refresh() -> void:
 	_slower = 0.0
 
 
+## 小生物自己没有要存的，写上这两个函数是为了在读档后马上按那时的季节、时辰和天气重新安排，雪地里不会还飞着夏天的蝴蝶。
+func save_state() -> Dictionary:
+	return {}
+
+
+func load_state(_from: Dictionary) -> void:
+	_start_over.call_deferred()
+
+
 func get_statistics() -> Dictionary:
 	var out := {activity = _activity, present = get_present_kinds(), drawn = 0}
 	for n in _nodes:
@@ -182,6 +191,7 @@ func _ready() -> void:
 		set_physics_process(false)
 		return
 	add_to_group(&"weather_listener")
+	add_to_group(&"saveable")
 	_threats.resize(4)
 	_build()
 
@@ -360,6 +370,20 @@ func _catch_up(by: float) -> void:
 		_birds.catch_up()
 		for b in _sky_birds:
 			b.catch_up(by, eye)
+
+
+## 读档的后半步：等镜头、天气和火都回到了原位。游戏可能还暂停着，所以不等下一帧。
+func _start_over() -> void:
+	if not _settled or not is_visible_in_tree():
+		return      # 还没开始，或者正藏着，出来时自己会安排好
+	_movers.clear()      # 物体是直接挪过来的，不当成冲过来的
+	_slow = 0.0
+	_slower = 0.0
+	_process(0.0)
+	_skipped = 10.0
+	if not ProjectSettings.get_setting("physics/3d/run_on_separate_thread", false):      # 开了这一项，就只有物理帧里能发射线
+		_physics_process(0.0)
+	_process(0.0)
 
 
 # ------------------------------------------------------------------ 季节、时辰、天气

@@ -94,6 +94,8 @@ func _physics_process(delta):
 		velocity = velocity.lerp(river.get_flow_at(global_position), 2.0 * delta)
 ```
 
+**存档**：有 World Save 插件时自动存取。用自己的存档系统时，`river.save_state()` 交出一份字典，`river.load_state(字典)` 恢复冰的厚薄和冻在冰里的东西。涟漪不存。漂着的物体由它们自己存位置。
+
 ## 漂浮和涟漪
 
 - **RigidBody3D 自动漂浮**：不用挂脚本。球、箱子、木头会随波起伏、放平、被水冲走

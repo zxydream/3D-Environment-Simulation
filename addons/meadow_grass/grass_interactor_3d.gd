@@ -170,6 +170,12 @@ func advance(delta: float) -> void:
 	_update_footprint(xf)
 
 
+## 物体被直接挪到了别处（传送、读档）时调用：不当成滚过去的。隔得远时会自动识别，不必调用。
+func snap() -> void:
+	_frame = -1
+	velocity = Vector3.ZERO
+
+
 func _update_footprint(xf: Transform3D) -> void:
 	var scale_h := xf.basis.get_scale()
 	core_half = Vector2.ZERO
