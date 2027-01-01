@@ -31,6 +31,9 @@ var _habit: Dictionary
 var _visiting := false
 var _until := 0.0                    # 到这个时刻就走，或者再来
 var _center := Vector4.ZERO
+var _tempo := Vector4.ZERO
+var _heading := Vector3.ZERO
+var _lead := Vector3.ZERO            # 头一只的随机数，用来算它在哪里
 
 
 func _init(host: Wildlife3D, id: StringName, mesh: Mesh, shader: Shader, plumage: PackedVector3Array, count: int) -> void:
@@ -45,7 +48,10 @@ func _init(host: Wildlife3D, id: StringName, mesh: Mesh, shader: Shader, plumage
 	mm.custom_aabb = AABB(Vector3.ONE * -1.0, Vector3.ONE * 2.0)
 	mm.instance_count = count
 	for i in count:
-		mm.set_instance_transform(i, Transform3D(Basis(Vector3(rng.randf(), rng.randf(), rng.randf()), Vector3(i, (i + 0.5) / count * 0.94, 0.0), Vector3.ZERO), Vector3.ZERO))
+		var luck := Vector3(rng.randf(), rng.randf(), rng.randf())
+		if i == 0:
+			_lead = luck
+		mm.set_instance_transform(i, Transform3D(Basis(luck, Vector3(i, (i + 0.5) / count * 0.94, 0.0), Vector3.ZERO), Vector3.ZERO))
 	material.shader = shader
 	for key: StringName in [&"flight", &"beat", &"glide", &"dihedral", &"chord", &"size"]:
 		material.set_shader_parameter(key, _habit[String(key)])
@@ -105,7 +111,12 @@ func _arrive(eye: Vector3) -> void:
 			_fly_over(eye)
 			return
 	material.set_shader_parameter(&"center", _center)
-	material.set_shader_parameter(&"tempo", Vector4(turn, _habit.scatter, ahead.angle() + randf_range(-1.2, 1.2), _habit.far))
+	_set_tempo(Vector4(turn, _habit.scatter, ahead.angle() + randf_range(-1.2, 1.2), _habit.far))
+
+
+func _set_tempo(v: Vector4) -> void:
+	_tempo = v
+	material.set_shader_parameter(&"tempo", v)
 
 
 func _leave() -> void:
@@ -128,18 +139,18 @@ func _fly_over(eye: Vector3) -> void:
 	var heights: Vector2 = _habit.heights
 	_center = Vector4(from.x, maxf(_host.survey_height(eye.x, eye.z), eye.y - 20.0) + randf_range(heights.x, heights.y), from.y, 0.0)
 	presence = 0.0
+	_heading = Vector3(way.x, 0.0, way.y)
 	material.set_shader_parameter(&"presence", 1.0)
 	material.set_shader_parameter(&"center", _center)
-	material.set_shader_parameter(&"heading", Vector3(way.x, 0.0, way.y))
-	material.set_shader_parameter(&"tempo", Vector4(GOOSE_SPEED, _host.clock, _habit.stay.x, 0.0))
+	material.set_shader_parameter(&"heading", _heading)
+	_set_tempo(Vector4(GOOSE_SPEED, _host.clock, _habit.stay.x, 0.0))
 
 
 ## 时钟回到零点：正在天上的雁群接着飞。
 func rebase(by: float) -> void:
 	_until -= by
 	if _habit.flight == Flight.VEE and _visiting:
-		var t: Vector4 = material.get_shader_parameter(&"tempo")
-		material.set_shader_parameter(&"tempo", Vector4(t.x, t.y - by, t.z, t.w))
+		_set_tempo(_tempo - Vector4(0.0, by, 0.0, 0.0))
 
 
 ## 马上到位，不用等它们从远处飞来（刚进场景、换画质时）。
@@ -163,3 +174,27 @@ func catch_up(by: float, eye: Vector3) -> void:
 
 func is_here() -> bool:
 	return _visiting and (presence > 0.5 or _habit.flight == Flight.VEE)
+
+
+## 头一只现在在哪里，叫声从那里来。和着色器里 path() 的算法一致，只是掠飞的不查地面高度。不在时返回 INF。
+func voice_at() -> Vector3:
+	if not is_here():
+		return Vector3.INF
+	var t := _host.clock
+	var center := Vector3(_center.x, _center.y, _center.z)
+	if _habit.flight == Flight.VEE:
+		return center + _heading * ((t - _tempo.y) * _tempo.x)
+	var s := _lead
+	var heights: Vector2 = _habit.heights
+	var at: Vector2
+	if _habit.flight == Flight.SWOOP:
+		var w := t * lerpf(0.85, 1.15, s.y) * _tempo.x + s.z * 90.0
+		at = Vector2(sin(w + s.x * TAU) + 0.42 * sin(w * 2.17 + s.y * 20.0), 0.85 * cos(w * 0.91 + s.z * 7.0) + 0.38 * sin(w * 1.83 + s.x * 11.0)) * _center.w * lerpf(0.6, 1.0, s.x)
+		center.y = _host.eye.y
+	else:
+		var r := _center.w * lerpf(0.55, 1.0, s.x)
+		at = Vector2.from_angle(t * _tempo.x + s.z * _tempo.y + 0.45 * sin(t * 0.13 + s.y * 50.0)) * r
+		at += Vector2(sin(t * 0.31 + s.y * 60.0), cos(t * 0.27 + s.x * 60.0)) * (r * 0.35 * minf(_tempo.y, 1.0)) + Vector2(sin(t * 0.05), cos(t * 0.043)) * (_center.w * 0.4)
+	var gone := 1.0 - presence
+	at += Vector2.from_angle(_tempo.z + (s.y - 0.5) * 0.9) * (gone * gone * _tempo.w)
+	return center + Vector3(at.x, lerpf(heights.x, heights.y, s.y), at.y)

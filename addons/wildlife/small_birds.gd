@@ -6,6 +6,7 @@ extends RefCounted
 
 enum Spot { NONE, GROUND, BRANCH }
 
+const Species := preload("species.gd")
 const FLOCK := 6                     # 一群几只
 const SPEED := 8.5                   # 米/秒
 const TOO_FAR := 62.0                # 离镜头太远的鸟群会换到附近来
@@ -149,6 +150,23 @@ func count() -> int:
 	for f in _flocks:
 		n += 0 if f.away else f.birds.size()
 	return n
+
+
+## 挑一只正停着的来叫，返回是第几只。附近没有这一种就返回 -1。
+func pick_perched(name: String) -> int:
+	var from := randi() % _flocks.size()
+	for i in _flocks.size():
+		var f := _flocks[(i + from) % _flocks.size()]
+		if not f.away and _host.clock > f.settled and Species.SMALL_BIRDS[f.species][0] == name:
+			return f.birds[randi() % f.birds.size()]
+	return -1
+
+
+## 第 b 只停在哪里。正在飞或者回巢了就返回 INF。
+func seat_of(b: int) -> Vector3:
+	@warning_ignore("integer_division")
+	var f := _flocks[b / FLOCK]
+	return _to[b] if not f.away and _host.clock > f.settled else Vector3.INF
 
 
 ## 有没有东西靠得太近。返回它的位置，没有就返回 INF。

@@ -77,7 +77,8 @@ func _build_panel() -> void:
 	hud.add_title("火与温度")
 	hud.add_buttons({&"ignite": "点火", &"campfire": "篝火", &"restore": "恢复草木"})
 	hud.add_title("声音")
-	hud.add_slider(&"volume", "音量", 0.0, 2.0, sound.volume)
+	hud.add_slider(&"volume", "风雨水火", 0.0, 2.0, sound.volume)
+	hud.add_slider(&"calls", "鸟叫虫叫", 0.0, 2.0, wildlife.bird_calls)
 	hud.add_title("存档")
 	hud.add_slots(SLOTS, 0)
 	hud.add_title("画面")
@@ -144,6 +145,9 @@ func _on_setting(id: StringName, v: float) -> void:
 			if v > 0.5 and sky.day_length <= 0.0:
 				_tell("时间停着。打开“时间流逝”，季节才会走")
 		&"volume": sound.volume = v
+		&"calls":
+			wildlife.bird_calls = v
+			wildlife.insect_calls = v
 		&"slot":
 			_slot = SLOTS[int(v)]
 			_show_slot()
@@ -305,14 +309,16 @@ func _process(delta: float) -> void:
 	hud.show_value(&"hour", sky.time_of_day, _hour_text())
 	hud.show_value(&"day", sky.day_of_year, _date_text())
 	var around := wildlife.get_present_kinds()
+	var heard := wildlife.get_audible_kinds()
 	hud.set_stats("%d FPS" % roundi(1000.0 / maxf(_frame_ms, 0.01)),
-			"GPU %.2f ms · CPU %.2f ms\n气温 %.0f℃ · 河面结冰 %d%%\n地面湿度 %d%% · 积水 %d%% · 积雪 %d%%\n风速 %.1f 米/秒 · 绘制调用 %d\n小生物：%s" % [
+			"GPU %.2f ms · CPU %.2f ms\n气温 %.0f℃ · 河面结冰 %d%%\n地面湿度 %d%% · 积水 %d%% · 积雪 %d%%\n风速 %.1f 米/秒 · 绘制调用 %d\n小生物：%s\n在叫：%s" % [
 				RenderingServer.viewport_get_measured_render_time_gpu(vp),
 				RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu(),
 				sky.temperature, roundi(river.get_ice() * 100.0),
 				roundi(sky.wetness * 100.0), roundi(sky.puddles * 100.0), roundi(sky.snow_cover * 100.0), sky.get_wind().length(),
 				RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
-				"、".join(around) if around else "这会儿没有"])
+				"、".join(around) if around else "这会儿没有",
+				"、".join(heard) if heard else "这会儿很安静"])
 
 
 # ------------------------------------------------------------------ 性能

@@ -2,14 +2,15 @@
 @icon("icons/wildlife.svg")
 class_name Wildlife3D
 extends Node3D
-## 小生物：蝴蝶、蜻蜓、萤火虫、飞蛾、林间小鸟、燕子、鹰、寒鸦、雁群、蝙蝠。一个场景放一个，跟着镜头走。
+## 小生物：蝴蝶、蜻蜓、萤火虫、飞蛾、林间小鸟、燕子、鹰、寒鸦、雁群、蝙蝠，还有鸟鸣和虫鸣。一个场景放一个，跟着镜头走。
 ##
-## 各自只在该出现的季节、时辰和天气里出现，见 wildlife_calendar.gd。草地、树林、河流、天气、火的插件会自动配合。
+## 各自只在该出现的季节、时辰和天气里出现、鸣叫，见 wildlife_calendar.gd。草地、树林、河流、天气、火、声音的插件会自动配合。
 ##
 ## [b]为什么不慢[/b][br]
 ## · 每种合成一次绘制，不该出现的种类整个隐藏，没有开销[br]
 ## · 飞到哪里、翅膀什么姿势全在着色器里由时间直接算出，脚本不逐只更新[br]
-## · 找落脚点、测地面高度的射线分摊到很多帧
+## · 找落脚点、测地面高度的射线分摊到很多帧[br]
+## · 叫声有数量上限，每 0.1 秒才安排一次
 
 ## 一群小鸟被惊飞了。
 signal startled(world_position: Vector3, count: int)
@@ -26,6 +27,7 @@ const Moths := preload("fire_moths.gd")
 const SmallBirds := preload("small_birds.gd")
 const SkyBirds := preload("sky_birds.gd")
 const GroundMap := preload("ground_map.gd")
+const Calls := preload("calls.gd")
 const BUTTERFLY := preload("shaders/butterfly.gdshader")
 const DRAGONFLY := preload("shaders/dragonfly.gdshader")
 const FIREFLY := preload("shaders/firefly.gdshader")
@@ -62,6 +64,16 @@ const WRAP := 3600.0                 # 时钟走到这里就回到零点，数�
 @export_range(0.0, 1.5, 0.01) var geese := 1.0
 @export_range(0.0, 1.5, 0.01) var bats := 1.0
 
+@export_group("叫声")
+## 鸟鸣的音量，0 = 不要。
+@export_range(0.0, 2.0, 0.01) var bird_calls := 1.0
+## 虫鸣的音量，0 = 不要。
+@export_range(0.0, 2.0, 0.01) var insect_calls := 1.0
+## 走哪条音轨。默认跟着环境声音插件的风雨声走，进屋会一起变闷。没有这条音轨时走主音轨。
+@export var calls_bus: StringName = &"AmbientSound": set = _set_calls_bus
+## 换成自己的录音：名字写“大山雀”“知了”这样的，见 wildlife_calendar.gd 里的 CALLERS。一种有好几段就用 AudioStreamRandomizer。
+@export var own_calls: Dictionary[String, AudioStream] = {}: set = _set_own_calls
+
 @export_group("没有天气插件时")
 ## 季节：0 初春，1 初夏，2 初秋，3 初冬。场景里有天气插件（SkyWeather3D）时跟着它走，不用设。
 @export_range(0.0, 4.0, 0.01) var season := 1.3
@@ -96,6 +108,7 @@ var _swarms: Array[Swarm] = []
 var _sky_birds: Array[SkyBirds] = []
 var _birds: SmallBirds
 var _moths: Moths
+var _calls: Calls
 var _materials: Array[ShaderMaterial] = []
 var _nodes: Array[MultiMeshInstance3D] = []
 var _weather := {}
@@ -144,6 +157,11 @@ func get_present_kinds() -> PackedStringArray:
 	return out
 
 
+## 这几秒里听得到谁在叫，例如 ["布谷鸟", "知了"]。
+func get_audible_kinds() -> PackedStringArray:
+	return _calls.audible() if _calls and is_visible_in_tree() else PackedStringArray()
+
+
 ## 现在的季节、时辰和天气里，某一种有多活跃（0–1）。kind 见 wildlife_calendar.gd 的 NAMES。
 func get_activity(kind: StringName) -> float:
 	return _activity.get(String(kind), 0.0)
@@ -180,6 +198,7 @@ func get_statistics() -> Dictionary:
 	for s in _swarms:
 		out[s.kind] = s.count()
 	out.small_bird = _birds.count() if _birds else 0
+	out.calls = _calls.count() if _calls else 0
 	return out
 
 
@@ -193,7 +212,17 @@ func _ready() -> void:
 	add_to_group(&"weather_listener")
 	add_to_group(&"saveable")
 	_threats.resize(4)
+	_calls = Calls.new(self)
+	startled.connect(_calls.alarm.unbind(1))
 	_build()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and _calls:
+		if is_visible_in_tree():
+			_calls.catch_up()
+		else:
+			_calls.silence()
 
 
 func _build() -> void:
@@ -233,6 +262,7 @@ func _build() -> void:
 			b.material.set_shader_parameter(&"ground_map", ground.texture)
 			b.material.set_shader_parameter(&"ground_tile", GroundMap.TILE)
 		_sky_birds.append(b)
+	_calls.attach(_birds, _sky_birds, quality)
 	_warm = WARM_FRAMES
 	_settled = false
 	_born = Engine.get_physics_frames()
@@ -338,6 +368,8 @@ func _physics_process(_delta: float) -> void:
 			break
 	if Engine.get_physics_frames() % 6 == 0:
 		_birds.think()
+	elif Engine.get_physics_frames() % 6 == 3:
+		_calls.think(6.0 / Engine.physics_ticks_per_second)
 
 
 ## 刚进场景就是该有的样子，不用等它们慢慢出来。
@@ -354,6 +386,7 @@ func _settle() -> void:
 			ground.follow(eye)
 			ground.look(GroundMap.N * GroundMap.N)
 		b.settle(eye)
+	_calls.catch_up()
 	_skipped = 0.0
 
 
@@ -367,6 +400,7 @@ func _catch_up(by: float) -> void:
 	if _moths.goal < _moths.level:
 		_moths.level = maxf(_moths.level - by, _moths.goal)
 	if skipping:
+		_calls.catch_up()
 		_birds.catch_up()
 		for b in _sky_birds:
 			b.catch_up(by, eye)
@@ -376,6 +410,7 @@ func _catch_up(by: float) -> void:
 func _start_over() -> void:
 	if not _settled or not is_visible_in_tree():
 		return      # 还没开始，或者正藏着，出来时自己会安排好
+	_calls.silence()
 	_movers.clear()      # 物体是直接挪过来的，不当成冲过来的
 	_slow = 0.0
 	_slower = 0.0
@@ -413,6 +448,7 @@ func _consult_calendar() -> void:
 		_skipped += by
 	_date = Vector2(now.season, hour)
 	_activity = Calendar.activity(now)
+	_calls.consult(now, _skipped > 0.0)
 	migration = Calendar.migration(now.season)
 	is_rough = now.rain + now.snow > 0.35 or now.wind_speed > 9.0
 	for s in _swarms:
@@ -474,11 +510,13 @@ func _look_around() -> void:
 	for n in tree.get_nodes_in_group(&"wildlife_perch") + tree.get_nodes_in_group(&"no_grass"):
 		if n is Node3D and n.is_visible_in_tree() and not n.has_meta(&"tree_trunks") and n.global_position.distance_squared_to(eye) < 45.0 * 45.0:
 			perches.append(n.global_position)
+	_calls.look_around(1.0 - exp(_count_trees(eye, 50.0) / -30.0) if _trees else 0.7)
 
 
 func _on_thunder(distance: float) -> void:
 	if distance < 1200.0:
 		startle(eye, 60.0)
+		_calls.thunder()
 
 
 ## 盯着会动的东西：被草地插件跟踪的物体（小球、角色……）、wildlife_threat 组里的节点，还有火。
@@ -623,13 +661,21 @@ func canopy_at(x: float, z: float) -> float:
 	return top
 
 
+## 这里烧着，或者已经烧光了。
+func is_scorched(at: Vector3) -> bool:
+	return is_instance_valid(_heat) and (_heat.is_burning_at(at) or _heat.is_burnt_at(at))
+
+
+## 场景里有没有认得出树长在哪儿的插件。
+func has_trees() -> bool:
+	return not _trees.is_empty()
+
+
 ## 这一处有多适合某种昆虫（0 起，1 左右算很适合）。
 func judge(kind: StringName, spot: Dictionary) -> float:
-	if not spot.ok:
+	if not spot.ok or is_scorched(spot.at):
 		return 0.0
 	var at: Vector3 = spot.at
-	if is_instance_valid(_heat) and (_heat.is_burnt_at(at) or _heat.is_burning_at(at)):
-		return 0.0
 	var meadow: bool = spot.grass > 0.0 or _grass.is_empty()      # 没有草地插件时，把所有地面都当成草地
 	match kind:
 		&"butterfly":
@@ -645,6 +691,8 @@ func judge(kind: StringName, spot: Dictionary) -> float:
 				if at.distance_squared_to(f.position) < 20.0:
 					return 0.0          # 火光跟前不来
 			return (0.6 if meadow else 0.25) + (0.3 if _count_trees(at, 9.0) > 0 else 0.0) + (0.3 if _near_water(at, 8.0) else 0.0)
+		&"caller":              # 草里叫的虫
+			return 0.0 if spot.depth > 0.0 else (1.0 if meadow else 0.15)
 	return 0.0
 
 
@@ -684,7 +732,7 @@ func pick_tree(near: Vector3, from: float, to: float, danger: Vector3) -> Dictio
 		var s: Dictionary = f.get_tree_shape(i)
 		if s.is_empty() or danger.is_finite() and s.position.distance_to(danger) < 12.0:
 			continue
-		if is_instance_valid(_heat) and (_heat.is_burning_at(s.position) or _heat.is_burnt_at(s.position)):
+		if is_scorched(s.position):
 			continue
 		s.field = f
 		s.index = i
@@ -770,6 +818,18 @@ func _set_amount(v: float) -> void:
 	amount = v
 	for s in _swarms:
 		s.reset()
+
+
+func _set_calls_bus(v: StringName) -> void:
+	calls_bus = v
+	if _calls:
+		_calls.set_bus(v)
+
+
+func _set_own_calls(v: Dictionary[String, AudioStream]) -> void:
+	own_calls = v
+	if _calls:
+		_calls.reload()
 
 
 func _set_butterflies(v: float) -> void: butterflies = v; _reset(&"butterfly")
