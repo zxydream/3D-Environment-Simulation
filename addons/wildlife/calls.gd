@@ -2,7 +2,7 @@ extends RefCounted
 ## 鸟鸣和虫鸣。谁在什么季节、时辰、天气叫，写在 wildlife_calendar.gd；这里管它们在哪里叫、多响、隔多久叫一声。
 ##
 ## 看得见的鸟从它站着、飞着的地方叫；看不见的在附近的树上、草里找个位置，叫一阵子换个地方。
-## 同时响几处有上限，每 0.1 秒才看一次。叫声都用 MP3：开播一次约百分之一毫秒，Ogg 要几十倍。
+## 同时响几处有上限，每 0.1 秒才看一次。叫声都用 MP3：开播时几乎不占主线程，Ogg 要先解码一段，慢十倍以上。
 
 const Calendar := preload("wildlife_calendar.gd")
 
@@ -212,11 +212,11 @@ func alarm(at: Vector3) -> void:
 		_sing(v)
 
 
-## 刚才几秒里听得到的种类。
+## 刚才几秒里听得到的种类。季节忽然变了，不合时宜的马上不算。
 func audible() -> PackedStringArray:
 	var out := PackedStringArray()
 	for kind: String in Calendar.CALLERS:
-		if _now - float(_heard.get(kind, -100.0)) < 7.0:
+		if _now - float(_heard.get(kind, -100.0)) < 7.0 and _level_of(kind) >= 0.03 and _volume_of(kind) > 0.0:
 			out.append(Calendar.CALLERS[kind])
 	return out
 
