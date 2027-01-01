@@ -16,6 +16,30 @@ const SEASONS := {
 	crow = [2.55, 2.95, 4.00, 4.30],           # 深秋到初春
 	bat = [0.50, 0.90, 2.30, 2.70],            # 冬天冬眠
 }
+## 会叫的：前八种是看得见的那些鸟，后面的只听得到、看不到。
+const CALLERS := {
+	sparrow = "麻雀", tit = "大山雀", robin = "知更鸟", bunting = "蓝鹀", swallow = "燕子", hawk = "鹰", crow = "寒鸦", goose = "雁群",
+	blackbird = "乌鸫", lark = "云雀", cuckoo = "布谷鸟", owl = "猫头鹰",
+	cicada = "知了", late_cicada = "寒蝉", cricket = "蟋蟀", katydid = "纺织娘", guoguo = "蝈蝈", grasshopper = "蝗虫",
+}
+## 在什么季节叫，写法和 SEASONS 一样。冬天只有几种鸟还在叫，一只虫都没有。
+const CALL_SEASONS := {
+	tit = [-0.35, 0.05, 1.10, 1.45],           # 2 月开唱，7 月中歇下；别的时候只偶尔叫一两声
+	robin = [-0.70, -0.10, 1.05, 1.40],        # 秋天还会再唱一季，见 singing()
+	bunting = [0.45, 0.65, 1.30, 1.65],
+	blackbird = [-0.25, 0.10, 1.15, 1.50],
+	lark = [-0.20, 0.20, 1.20, 1.60],
+	cuckoo = [0.48, 0.66, 1.20, 1.55],         # 4 月中到 7 月中
+	cicada = [1.15, 1.40, 1.95, 2.15],         # 6 月中到 9 月中，伏天最响
+	late_cicada = [1.62, 1.85, 2.20, 2.42],    # 立秋前后到 10 月初
+	guoguo = [1.20, 1.50, 2.05, 2.35],
+	katydid = [1.45, 1.70, 2.20, 2.50],
+	grasshopper = [1.35, 1.65, 2.35, 2.70],
+	cricket = [1.55, 1.85, 2.50, 2.80],        # 7 月底到 11 月中
+}
+const AUTUMN_SONG := [1.85, 2.15, 3.10, 3.60]      # 知更鸟的秋歌，一直唱到春天的歌接上
+const OWL_SUMMER := [0.48, 0.78, 1.75, 2.10]       # 红角鸮夏天来，其余时候是灰林鸮
+const OWL_WINTER := [1.95, 2.25, 4.35, 4.70]
 const GOING_NORTH := [-0.10, 0.10, 0.40, 0.60]     # 雁群春天北上
 const GOING_SOUTH := [2.25, 2.55, 2.95, 3.15]      # 秋天南下
 
@@ -64,4 +88,42 @@ static func activity(now: Dictionary) -> Dictionary:
 	out.goose *= maxf(within(season, GOING_SOUTH), within(season, GOING_NORTH)) * smoothstep(-6.0, 0.0, sun) * (1.0 - smoothstep(0.1, 0.4, wet)) * lerpf(0.5, 1.0, open_sky)
 	# 蝙蝠黄昏最多，入夜后剩下一些
 	out.bat *= (1.0 - smoothstep(-3.0, 2.0, sun)) * lerpf(0.35, 1.0, smoothstep(-22.0, -10.0, sun)) * smoothstep(7.0, 12.0, warm) * dry * (1.0 - smoothstep(6.0, 11.0, wind))
+	return out
+
+
+## 现在每种叫得有多起劲（0–1）。now 和 activity() 的一样。燕子、鹰、寒鸦、雁群飞来了才叫，不在这里。
+static func singing(now: Dictionary) -> Dictionary:
+	var season: float = now.season
+	var sun: float = now.sun_height
+	var warm: float = now.temperature
+	var wind: float = now.wind_speed
+	var wet: float = now.rain + now.snow
+	var dry := 1.0 - smoothstep(0.02, 0.15, wet)
+	var out := {}
+	for kind: String in CALLERS:
+		out[kind] = within(season, CALL_SEASONS[kind]) if CALL_SEASONS.has(kind) else 1.0
+	# 鸟清晨唱得最欢，中午歇着，傍晚再唱一阵；风大雨大时不作声
+	var calm := (1.0 - smoothstep(0.25, 0.6, wet)) * (1.0 - smoothstep(8.0, 13.0, wind)) * lerpf(0.5, 1.0, smoothstep(-8.0, 4.0, warm))
+	var morning := 1.0 - smoothstep(12.0, 40.0, sun) if now.hour < 12.0 else 0.0
+	var evening := 0.75 * (1.0 - smoothstep(3.0, 16.0, sun)) if now.hour >= 12.0 else 0.0
+	var eager := maxf(morning, evening)
+	var song := calm * lerpf(0.4, 1.0, eager)
+	out.sparrow = calm * lerpf(0.65, 1.0, eager) * smoothstep(-5.0, 0.0, sun) * lerpf(0.7, 1.0, within(season, [-0.2, 0.3, 1.8, 2.4]))      # 麻雀整天叽叽喳喳
+	out.tit = song * smoothstep(-6.0, -1.0, sun) * maxf(out.tit, 0.3)
+	out.robin = song * smoothstep(-9.0, -5.0, sun) * maxf(out.robin, 0.7 * within(season, AUTUMN_SONG))
+	out.bunting *= song * smoothstep(-4.0, 1.0, sun)
+	out.blackbird *= calm * lerpf(0.22, 1.0, eager) * smoothstep(-10.0, -6.0, sun)      # 天没亮就开唱，天黑透了才停
+	out.lark *= calm * smoothstep(-5.0, 2.0, sun) * lerpf(1.0, 0.5, smoothstep(40.0, 62.0, sun))
+	out.cuckoo *= calm * smoothstep(-10.0, -4.0, sun) * lerpf(0.5, 1.0, eager)
+	out.owl = maxf(0.8 * within(season, OWL_SUMMER), within(season, OWL_WINTER)) * (1.0 - smoothstep(-10.0, -5.0, sun)) * dry * (1.0 - smoothstep(5.0, 9.0, wind))
+	# 虫都要暖和。蝉、蝈蝈、蝗虫在太阳底下叫，蟋蟀和纺织娘在夜里叫
+	var quiet := dry * (1.0 - smoothstep(7.0, 12.0, wind))
+	var dark := 1.0 - smoothstep(-5.0, 3.0, sun)
+	var late := fposmod(float(now.hour) - 18.0, 24.0)
+	out.cicada *= quiet * smoothstep(19.0, 24.0, warm) * smoothstep(2.0, 12.0, sun)
+	out.late_cicada *= quiet * smoothstep(14.0, 19.0, warm) * smoothstep(-1.0, 7.0, sun)
+	out.guoguo *= quiet * smoothstep(16.0, 22.0, warm) * smoothstep(4.0, 14.0, sun)
+	out.grasshopper *= quiet * smoothstep(11.0, 17.0, warm) * smoothstep(6.0, 16.0, sun)
+	out.cricket *= quiet * smoothstep(5.0, 11.0, warm) * lerpf(0.15, 1.0, dark)
+	out.katydid *= quiet * smoothstep(12.0, 17.0, warm) * dark * lerpf(1.0, 0.35, smoothstep(5.5, 8.5, late))
 	return out
